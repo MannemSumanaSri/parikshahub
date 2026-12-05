@@ -78,6 +78,7 @@ services:
     ports: ["3003:3003"]
     environment: &scoring
       DATABASE_URL: postgres://postgres:local@postgres/scoring
+      DEMO_FAULTS: "1"
       AMQP_URL: amqp://rabbitmq
       S3_ENDPOINT: http://objects:8333
       S3_KEY: local

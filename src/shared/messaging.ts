@@ -9,6 +9,7 @@ export const QUEUES: Record<string, string> = {
   'cards.generate': 'seats.released',
   'sheets.read': 'sheet.received',
   'keys.score': 'key.published',
+  'normalise.run': 'normalisation.requested',
 };
 export type Event = { id: string; type: string; version: number; correlationId: string; payload: unknown };
 

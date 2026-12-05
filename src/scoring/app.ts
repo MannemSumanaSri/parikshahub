@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { startUpload, putChunk, completeUpload, CHUNK_SIZE } from './upload.js';
 import { publishKey, resolveReview } from './score.js';
+import { requestNormalisation, normalisation, explanation, isKey } from './normalise.js';
 import type { Storage } from '../shared/storage.js';
 
 const isShift = (n: number) => [1, 2, 3].includes(n);
@@ -35,8 +36,8 @@ export function createApp(pool: pg.Pool, storage: Storage) {
 
   app.post('/keys/:shift', async (req, res) => {
     const shift = Number(req.params.shift);
-    if (!isShift(shift) || !Array.isArray(req.body?.items) || req.body.items.length !== 150)
-      return res.status(400).json({ error: 'shift 1-3 and 150 items required' });
+    if (!isShift(shift) || !isKey(req.body?.items))
+      return res.status(400).json({ error: 'shift 1-3 and 150 valid key items required' });
     res.status(201).json({ version: await publishKey(pool, shift, req.body.items, randomUUID()) });
   });
 
@@ -45,6 +46,31 @@ export function createApp(pool: pg.Pool, storage: Storage) {
       String(req.body?.answers ?? ''));
     res.sendStatus(ok ? 204 : 409);
   });
+
+  app.post('/normalisations', async (_req, res) => {
+    const r = await requestNormalisation(pool, randomUUID());
+    res.status('version' in r ? 202 : 409).json(r);
+  });
+  app.get('/normalisations/:version', async (req, res) => {
+    const r = await normalisation(pool, Number(req.params.version) || 0);
+    if (!r) return res.sendStatus(404);
+    res.json(r);
+  });
+  // TODO: only the candidate may see this. There is no login yet.
+  app.get('/candidates/:shift/:rollNo/explanation', async (req, res) => {
+    const [shift, from, to] = [req.params.shift, req.query.from, req.query.to].map((v) => Number(v) || 0);
+    const r = await explanation(pool, shift!, req.params.rollNo, from!, to!);
+    if (!r) return res.sendStatus(404);
+    res.json(r);
+  });
+
+  if (process.env.DEMO_FAULTS === '1') {
+    app.post('/demo/reset', async (_req, res) => {
+      await pool.query(`TRUNCATE chunks, uploads, sheets, conflicts, answer_keys, scores,
+                        normalisation_runs, results, outbox RESTART IDENTITY`);
+      res.sendStatus(204);
+    });
+  }
 
   // Counts for one roll-number prefix, used by staff and the scenario runner.
   app.get('/summary', async (req, res) => {

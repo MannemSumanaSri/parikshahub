@@ -1,7 +1,8 @@
-/** Runs a scenario against the running platform: scenario.ts <1|2|4> [--seed N] [--applicants N] */
+/** Runs a scenario against the running platform: scenario.ts <1|2|4|7|10> [--seed N] [--applicants N] */
 import assert from 'node:assert/strict';
 import { uploadSheet } from '../src/sim/hub.js';
 import { makeSheet } from '../src/scoring/sheet-format.js';
+import { score, stats, normalise, type KeyItem, type Option } from '../src/domain/scoring.js';
 
 const [which, ...rest] = process.argv.slice(2);
 const opt = (name: string, fallback: number) => {
@@ -128,9 +129,78 @@ async function scenario7(seed: number, count: number) {
   console.log('PASS: no sheet lost, none stored or scored twice');
 }
 
+async function scenario10(seed: number, count: number) {
+  let s = (seed % 2147483646) + 1;
+  const rnd = (n: number) => { s = (s * 48271) % 2147483647; return s % n; };
+  const reset = await fetch(`${SCORING}/demo/reset`, { method: 'POST' }); // replaces scoring demo data
+  assert.equal(reset.status, 204);
+  const provisional: KeyItem[] = Array.from({ length: 150 }, () => ({ kind: 'accept', options: ['ABCD'[rnd(4)] as Option] }));
+  // Revised: three answers change and one question is dropped, all in the shift 2 paper.
+  const revised = provisional.map((k, i): KeyItem => {
+    if (i === 3) return { kind: 'drop' };
+    if (i > 2 || k.kind !== 'accept') return k;
+    return { kind: 'accept', options: [k.options[0] === 'A' ? 'B' : 'A'] };
+  });
+  for (const shift of [1, 2, 3]) await call(`${SCORING}/keys/${shift}`, { items: provisional });
+
+  const people = Array.from({ length: count }, (_, i) => {
+    const shift = 1 + (i % 3), rollNo = `s10-${i}`;
+    const answers = Array.from({ length: 150 }, () => 'ABCD-'[rnd(5)]).join('');
+    return { shift, rollNo, answers };
+  });
+  for (const p of people) await uploadSheet(SCORING, 'hub-1',
+    { shift: p.shift, rollNo: p.rollNo, image: makeSheet(p.shift, p.rollNo, p.answers) });
+
+  const run = async () => {
+    const version = await until('all sheets scored', async () => {
+      const r = await fetch(`${SCORING}/normalisations`, { method: 'POST' });
+      return r.status === 202 ? (await r.json() as { version: number }).version : false;
+    }, 180);
+    const done = await until('normalisation', async () => {
+      const n = await call<{ status: string; candidates: number; keyVersions: Record<string, number> }>(
+        `${SCORING}/normalisations/${version}`);
+      assert.notEqual(n.status, 'BLOCKED');
+      return n.status === 'DONE' ? n : false;
+    }, 120);
+    assert.equal(done.candidates, count);
+    console.log(`normalisation ${version}: ${done.candidates} candidates, keys`, done.keyVersions);
+    return version;
+  };
+  const before = await run();
+  await call(`${SCORING}/keys/2`, { items: revised });
+  console.log('published the revised key for shift 2');
+  const after = await run();
+
+  // Recompute everything here from the raw answers and compare with the platform.
+  const expect = (shift2: KeyItem[]) => {
+    const rows = people.map((p) => ({ ...p, raw: score(
+      [...p.answers].map((c) => (c === '-' ? null : c as Option)), p.shift === 2 ? shift2 : provisional).rawQuarters }));
+    const overall = stats(rows.map((r) => r.raw));
+    return new Map(rows.map((r) => {
+      const shift = stats(rows.filter((x) => x.shift === r.shift).map((x) => x.raw));
+      return [r.rollNo, { raw: r.raw / 4, normalised: normalise(r.raw, shift, overall) / 100 }];
+    }));
+  };
+  const [was, now] = [expect(provisional), expect(revised)];
+  type Side = { raw: number; normalised: number };
+  let changed = 0, sample: unknown;
+  for (const p of people) {
+    const e = await call<{ before: Side; after: Side; questions: { before: number; after: number }[];
+      reasons: string[] }>(`${SCORING}/candidates/${p.shift}/${p.rollNo}/explanation?from=${before}&to=${after}`);
+    assert.deepEqual({ raw: e.before.raw, normalised: e.before.normalised }, was.get(p.rollNo));
+    assert.deepEqual({ raw: e.after.raw, normalised: e.after.normalised }, now.get(p.rollNo));
+    assert.equal(e.questions.reduce((n, q) => n + q.after - q.before, 0), e.after.raw - e.before.raw);
+    if (e.before.normalised !== e.after.normalised) { changed++; assert.ok(e.reasons.length > 0); }
+    if (e.questions.length) sample ??= { rollNo: p.rollNo, ...e };
+  }
+  console.log(JSON.stringify(sample, null, 1));
+  console.log(`PASS: ${changed} of ${count} normalised marks changed, each matches and is explained`);
+}
+
 const seed = opt('seed', 42);
 if (which === '1') await scenario1(seed);
 else if (which === '2') await scenario2(seed, opt('applicants', 20_000));
 else if (which === '4') await scenario4(seed, opt('applicants', 1_000));
 else if (which === '7') await scenario7(seed, opt('sheets', 30));
-else throw new Error('usage: scenario.ts <1|2|4|7> [--seed N] [--applicants N]');
+else if (which === '10') await scenario10(seed, opt('sheets', 60));
+else throw new Error('usage: scenario.ts <1|2|4|7|10> [--seed N] [--applicants N] [--sheets N]');

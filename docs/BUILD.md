@@ -7,6 +7,7 @@
     docker compose run --rm --build scenario 2           # add --applicants 900000 for full size
     docker compose run --rm --build scenario 4           # card worker crashes halfway
     docker compose run --rm --build scenario 7           # broken and repeated uploads
+    docker compose run --rm --build scenario 10          # revised key; REPLACES scoring demo data
     docker compose up -d --scale card-worker=3
     docker compose up -d --scale sheet-worker=3
     docker compose up -d --scale allocation-worker=3     # more copies of a worker
@@ -64,7 +65,11 @@ Sun 21:00-23:00  9. solution.md, README, fresh-clone check, submit. Stop pushing
   Reseeding while a run is queued sends that message to the dead-letter queue.
 - No publish or "current run" step, and no rule yet that only one run is in force.
 - Sheet images are a simulated format: there is no real mark recognition.
-- Scoring: no normalisation run yet (scenario 10). Marks are per key version only.
+- Normalisation: any unread, review or corrupt sheet blocks it (they affect the mean).
+- Present candidates are taken to be those with a sheet; attendance is not modelled.
+- A conflicting second image does not block: the first stored sheet counts until someone looks.
+- No publication step, so nothing yet enforces the announced minute (invariant 6).
+- A run is requested by hand after scoring finishes; it is not triggered automatically.
 - No hub authentication. Abandoned partial uploads and chunk objects are never cleaned up.
 - sheet.flagged has no consumer, so nobody is actively notified yet.
 - Secrets in compose are local demo values only.

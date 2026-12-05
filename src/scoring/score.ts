@@ -62,13 +62,13 @@ export async function processSheet(pool: pg.Pool, storage: Storage, shift: numbe
   return true;
 }
 
-/** A person enters the answers of a sheet the machine could not read. */
+/** A person enters the answers of a sheet the machine could not read, from the paper original. */
 export async function resolveReview(pool: pg.Pool, shift: number, rollNo: string, answers: string) {
   if (!/^[ABCD-]{150}$/.test(answers)) return false;
   return tx(pool, async (c) => {
     await c.query(LOCK, [shift]);
     const s = await c.query(
-      `SELECT 1 FROM sheets WHERE shift = $1 AND roll_no = $2 AND status = 'REVIEW' FOR UPDATE`,
+      `SELECT 1 FROM sheets WHERE shift = $1 AND roll_no = $2 AND status IN ('REVIEW','CORRUPT') FOR UPDATE`,
       [shift, rollNo]);
     if (!s.rowCount) return false;
     await saveAnswers(c, shift, rollNo, answers);

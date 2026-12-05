@@ -1,4 +1,4 @@
-import { pgTable, text, integer, jsonb, timestamp, primaryKey } from 'drizzle-orm/pg-core';
+import { pgTable, text, integer, jsonb, timestamp, primaryKey, serial } from 'drizzle-orm/pg-core';
 export { outbox } from '../shared/schema.js';
 
 export const uploads = pgTable('uploads', {
@@ -47,3 +47,23 @@ export const scores = pgTable('scores', {
   wrong: integer('wrong').notNull(),
   sheetSha256: text('sheet_sha256').notNull(), // traces the mark to its image
 }, (t) => [primaryKey({ columns: [t.shift, t.rollNo, t.keyVersion] })]); // never scored twice
+
+// One version covers all shifts at once, so no shift can be left on an old key.
+export const normalisationRuns = pgTable('normalisation_runs', {
+  version: serial('version').primaryKey(),
+  status: text('status').notNull().default('REQUESTED'), // REQUESTED | DONE | BLOCKED
+  keyVersions: jsonb('key_versions').notNull(),
+  stats: jsonb('stats'),
+  reason: text('reason'),
+});
+
+export const results = pgTable('results', {
+  normalisationVersion: integer('normalisation_version').notNull(),
+  shift: integer('shift').notNull(),
+  rollNo: text('roll_no').notNull(),
+  keyVersion: integer('key_version').notNull(),
+  rawQuarters: integer('raw_quarters').notNull(),
+  wrong: integer('wrong').notNull(),
+  normalisedHundredths: integer('normalised_hundredths').notNull(),
+  sheetSha256: text('sheet_sha256').notNull(),
+}, (t) => [primaryKey({ columns: [t.normalisationVersion, t.shift, t.rollNo] })]);
