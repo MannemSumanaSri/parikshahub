@@ -27,6 +27,7 @@ services:
       AMQP_URL: amqp://rabbitmq
       GATEWAY_URL: http://gateway:4000
       GATEWAY_SECRET: local-demo-only
+      AUTH_SECRET: local-demo-only
     depends_on: *ready
   reconcile:
     <<: *app
@@ -39,7 +40,7 @@ services:
     <<: *app
     command: npx tsx src/allocation/main.ts
     ports: ["3001:3001"]
-    environment: { DATABASE_URL: "postgres://postgres:local@postgres/allocation", AMQP_URL: "amqp://rabbitmq" }
+    environment: { DATABASE_URL: "postgres://postgres:local@postgres/allocation", AMQP_URL: "amqp://rabbitmq", AUTH_SECRET: "local-demo-only" }
     depends_on: *ready
   allocation-worker:
     <<: *app
@@ -60,6 +61,7 @@ services:
       AMQP_URL: amqp://rabbitmq
       S3_ENDPOINT: http://objects:8333
       CARD_SECRET: local-demo-only
+      AUTH_SECRET: local-demo-only
       S3_KEY: local
       S3_SECRET: local-demo-only
       DEMO_FAULTS: "1"
@@ -78,6 +80,7 @@ services:
     ports: ["3003:3003"]
     environment: &scoring
       DATABASE_URL: postgres://postgres:local@postgres/scoring
+      AUTH_SECRET: local-demo-only
       DEMO_FAULTS: "1"
       AMQP_URL: amqp://rabbitmq
       S3_ENDPOINT: http://objects:8333
@@ -89,6 +92,26 @@ services:
     command: npx tsx src/scoring/worker.ts
     environment: *scoring
     depends_on: *admit-ready
+  redis:
+    image: redis:7-alpine
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 3s, retries: 30 }
+  results:
+    <<: *app
+    command: npx tsx src/results/main.ts
+    ports: ["3004:3004"]
+    environment:
+      DATABASE_URL: postgres://postgres:local@postgres/results
+      REDIS_URL: redis://redis:6379
+      AUTH_SECRET: local-demo-only
+      DEMO_FAULTS: "1"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+  results-worker:
+    <<: *app
+    command: npx tsx src/results/worker.ts
+    environment: { DATABASE_URL: "postgres://postgres:local@postgres/results", AMQP_URL: "amqp://rabbitmq" }
+    depends_on: *ready
   gateway:
     <<: *app
     command: npx tsx src/sim/gateway.ts
@@ -105,6 +128,7 @@ services:
       ALLOCATION_TEST_URL: postgres://postgres:local@postgres/allocation_test
       ADMIT_TEST_URL: postgres://postgres:local@postgres/admit_test
       SCORING_TEST_URL: postgres://postgres:local@postgres/scoring_test
+      RESULTS_TEST_URL: postgres://postgres:local@postgres/results_test
     depends_on: { migrate: { condition: service_completed_successfully } }
   # docker compose run --rm scenario 1
   scenario:
@@ -118,4 +142,17 @@ services:
       GATEWAY_URL: http://gateway:4000
       ADMIT_URL: http://admit:3002
       SCORING_URL: http://scoring:3003
-    depends_on: [payment, allocation, allocation-worker, gateway, admit, card-worker, scoring, sheet-worker]
+      RESULTS_URL: http://results:3004
+      AUTH_SECRET: local-demo-only
+    depends_on: [payment, allocation, allocation-worker, gateway, admit, card-worker, scoring, sheet-worker, results, results-worker]
+  # docker compose run --rm --build loadtest
+  loadtest:
+    <<: *app
+    profiles: [tools]
+    restart: "no"
+    command: npx tsx scripts/loadtest.ts
+    environment:
+      SCORING_URL: http://scoring:3003
+      RESULTS_URL: http://results:3004
+      AUTH_SECRET: local-demo-only
+    depends_on: [scoring, sheet-worker, results, results-worker]

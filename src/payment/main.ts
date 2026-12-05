@@ -1,6 +1,8 @@
 import { createPool } from '../shared/db.js';
 import { connectBroker, relayOnce } from '../shared/messaging.js';
+import express from 'express';
 import { createApp } from './app.js';
+import { guard } from '../shared/auth.js';
 
 const env = (k: string) => { const v = process.env[k]; if (!v) throw new Error(`${k} is required`); return v; };
 
@@ -10,7 +12,13 @@ const broker = await connectBroker(env('AMQP_URL'));
 broker.conn.on('close', () => process.exit(1));
 const gatewayUrl = env('GATEWAY_URL');
 
-createApp(pool, {
+const root = express();
+root.use(guard(env('AUTH_SECRET'), [
+  { method: 'POST', path: /^\/callbacks\/gateway$/, allow: 'public' }, // checked by signature
+  { method: 'POST', path: /^\/applications\/([^/]+)\/pay$/, allow: ['candidate'], owner: (m) => m[1] },
+  { method: 'GET', path: /^\/applications\/([^/]+)\/payments$/, allow: ['candidate'], owner: (m) => m[1] },
+]));
+root.use(createApp(pool, {
   async charge(orderId, amountPaise) {
     const r = await fetch(`${gatewayUrl}/charge`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
@@ -18,7 +26,8 @@ createApp(pool, {
     });
     if (!r.ok) throw new Error(`gateway ${r.status}`);
   },
-}, env('GATEWAY_SECRET')).listen(3000);
+}, env('GATEWAY_SECRET')));
+root.listen(3000);
 
 for (;;) {
   const n = await relayOnce(pool, broker.publish).catch((e) => { console.error(e); return 0; });

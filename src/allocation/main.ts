@@ -2,14 +2,19 @@ import express from 'express';
 import { createPool } from '../shared/db.js';
 import { connectBroker, relayOnce } from '../shared/messaging.js';
 import { requestRun, report, seedDemo, release } from './run.js';
+import { guard } from '../shared/auth.js';
 
 const pool = createPool();
 const broker = await connectBroker(process.env.AMQP_URL!);
 broker.conn.on('close', () => process.exit(1));
 
 const app = express();
+app.use(guard(process.env.AUTH_SECRET!, [])); // everything here is staff only
 app.use(express.json());
-// TODO: these are staff-only operations and need authentication.
+
+// Demo data on first start, so one command gives a usable platform.
+if ((await pool.query('SELECT 1 FROM applicants LIMIT 1')).rowCount === 0)
+  console.log('seeded', await seedDemo(pool, 2_000, 42));
 app.post('/demo/seed', async (req, res) => {
   const count = Number(req.body?.applicants ?? 10_000), seed = Number(req.body?.seed ?? 42);
   if (!Number.isInteger(count) || count < 1 || count > 900_000 || !Number.isInteger(seed) || seed < 0)

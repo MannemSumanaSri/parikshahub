@@ -4,6 +4,17 @@ import { uploadSheet } from '../src/sim/hub.js';
 import { makeSheet } from '../src/scoring/sheet-format.js';
 import { score, stats, normalise, type KeyItem, type Option } from '../src/domain/scoring.js';
 
+import { issue } from '../src/shared/auth.js';
+
+// The runner acts as staff on every call, including those made by the hub simulator.
+const staffToken = issue('runner', 'staff', process.env.AUTH_SECRET ?? 'local-demo-only');
+const plainFetch = globalThis.fetch;
+globalThis.fetch = (input, init = {}) => {
+  const headers = new Headers(init.headers);
+  if (!headers.has('authorization')) headers.set('authorization', `Bearer ${staffToken}`);
+  return plainFetch(input, { ...init, headers });
+};
+
 const [which, ...rest] = process.argv.slice(2);
 const opt = (name: string, fallback: number) => {
   const i = rest.indexOf(`--${name}`);
@@ -14,6 +25,7 @@ const ALLOCATION = process.env.ALLOCATION_URL ?? 'http://localhost:3001';
 const GATEWAY = process.env.GATEWAY_URL ?? 'http://localhost:4000';
 const ADMIT = process.env.ADMIT_URL ?? 'http://localhost:3002';
 const SCORING = process.env.SCORING_URL ?? 'http://localhost:3003';
+const RESULTS = process.env.RESULTS_URL ?? 'http://localhost:3004';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function call<T>(url: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
@@ -197,10 +209,58 @@ async function scenario10(seed: number, count: number) {
   console.log(`PASS: ${changed} of ${count} normalised marks changed, each matches and is explained`);
 }
 
+async function scenario12(seed: number, count: number) {
+  const prefix = `s12-${seed}-${Date.now()}-`;
+  let s = (seed % 2147483646) + 1;
+  const rnd = (n: number) => { s = (s * 48271) % 2147483647; return s % n; };
+  assert.equal((await fetch(`${SCORING}/demo/reset`, { method: 'POST' })).status, 204); // scoring demo data
+  const clock = async (offsetMs: number) => assert.equal((await fetch(`${RESULTS}/demo/clock`, { method: 'POST',
+    headers: { 'content-type': 'application/json' }, body: JSON.stringify({ offsetMs }) })).status, 204);
+  await clock(0);
+  const items = Array.from({ length: 150 }, () => ({ kind: 'accept', options: ['A'] }));
+  for (const shift of [1, 2, 3]) await call(`${SCORING}/keys/${shift}`, { items });
+  const people = Array.from({ length: count }, (_, i) => ({ shift: 1 + (i % 3), rollNo: `${prefix}${i}` }));
+  for (const p of people) await uploadSheet(SCORING, 'hub-1', { ...p,
+    image: makeSheet(p.shift, p.rollNo, Array.from({ length: 150 }, () => 'ABCD-'[rnd(5)]).join('')) });
+
+  const version = await until('all sheets scored', async () => {
+    const r = await fetch(`${SCORING}/normalisations`, { method: 'POST' });
+    return r.status === 202 ? (await r.json() as { version: number }).version : false;
+  }, 180);
+  await until('normalisation', async () =>
+    (await call<{ status: string }>(`${SCORING}/normalisations/${version}`)).status === 'DONE' || false, 120);
+
+  const hour = 3_600_000;
+  const publishAt = new Date(Date.now() + hour).toISOString();
+  const { revision } = await call<{ revision: number }>(`${SCORING}/publications`,
+    { normalisationVersion: version, publishAt, reason: 'first publication' });
+  const codes = () => Promise.all(people.map(async (p) =>
+    (await fetch(`${RESULTS}/results/${p.shift}/${p.rollNo}`)).status));
+  try {
+    await new Promise((r) => setTimeout(r, 3000)); // let the batches arrive
+    assert.deepEqual(new Set(await codes()), new Set([404]));
+    await clock(hour - 20_000);
+    assert.deepEqual(new Set(await codes()), new Set([404]));
+    console.log('hidden an hour and 20 seconds before the announced time');
+    await clock(hour + 1000);
+    await until('results live', async () => (await codes()).every((c) => c === 200) || false, 30);
+    console.log(`revision ${revision}: all ${count} results visible after the announced time`);
+    const other = await plainFetch(`${RESULTS}/results/${people[1]!.shift}/${people[1]!.rollNo}`, {
+      headers: { authorization: `Bearer ${issue(people[0]!.rollNo, 'candidate',
+        process.env.AUTH_SECRET ?? 'local-demo-only')}` } });
+    assert.equal(other.status, 403);
+    console.log('PASS: nothing early, everyone after; one candidate cannot read another');
+  } finally {
+    // Leave the results published for the load test, on the real clock afterwards.
+    if (!rest.includes('--keep-clock')) await clock(0);
+  }
+}
+
 const seed = opt('seed', 42);
 if (which === '1') await scenario1(seed);
 else if (which === '2') await scenario2(seed, opt('applicants', 20_000));
 else if (which === '4') await scenario4(seed, opt('applicants', 1_000));
 else if (which === '7') await scenario7(seed, opt('sheets', 30));
 else if (which === '10') await scenario10(seed, opt('sheets', 60));
-else throw new Error('usage: scenario.ts <1|2|4|7|10> [--seed N] [--applicants N] [--sheets N]');
+else if (which === '12') await scenario12(seed, opt('sheets', 60));
+else throw new Error('usage: scenario.ts <1|2|4|7|10|12> [--seed N] [--applicants N] [--sheets N]');

@@ -1,4 +1,4 @@
-import { pgTable, text, integer, jsonb, timestamp, primaryKey, serial } from 'drizzle-orm/pg-core';
+import { pgTable, text, integer, jsonb, timestamp, primaryKey, serial, pgSequence } from 'drizzle-orm/pg-core';
 export { outbox } from '../shared/schema.js';
 
 export const uploads = pgTable('uploads', {
@@ -67,3 +67,13 @@ export const results = pgTable('results', {
   normalisedHundredths: integer('normalised_hundredths').notNull(),
   sheetSha256: text('sheet_sha256').notNull(),
 }, (t) => [primaryKey({ columns: [t.normalisationVersion, t.shift, t.rollNo] })]);
+
+// A sequence of its own, so a demo reset never reuses a revision number.
+export const revisionNumbers = pgSequence('revision_numbers');
+
+export const publications = pgTable('publications', {
+  revision: integer('revision').primaryKey(),
+  normalisationVersion: integer('normalisation_version').notNull().unique(),
+  publishAt: timestamp('publish_at', { withTimezone: true }).notNull(),
+  reason: text('reason').notNull(),
+});

@@ -4,6 +4,7 @@ import type pg from 'pg';
 import { startUpload, putChunk, completeUpload, CHUNK_SIZE } from './upload.js';
 import { publishKey, resolveReview } from './score.js';
 import { requestNormalisation, normalisation, explanation, isKey } from './normalise.js';
+import { publishResults } from './publish.js';
 import type { Storage } from '../shared/storage.js';
 
 const isShift = (n: number) => [1, 2, 3].includes(n);
@@ -51,12 +52,20 @@ export function createApp(pool: pg.Pool, storage: Storage) {
     const r = await requestNormalisation(pool, randomUUID());
     res.status('version' in r ? 202 : 409).json(r);
   });
+  app.post('/publications', async (req, res) => {
+    const { normalisationVersion, publishAt, reason } = req.body ?? {};
+    const at = new Date(publishAt);
+    if (!Number.isInteger(normalisationVersion) || Number.isNaN(at.getTime())
+      || typeof reason !== 'string' || !reason.trim())
+      return res.status(400).json({ error: 'normalisationVersion, publishAt and reason are required' });
+    const r = await publishResults(pool, normalisationVersion, at, reason, req.header('x-correlation-id') ?? randomUUID());
+    res.status('revision' in r ? 202 : 409).json(r);
+  });
   app.get('/normalisations/:version', async (req, res) => {
     const r = await normalisation(pool, Number(req.params.version) || 0);
     if (!r) return res.sendStatus(404);
     res.json(r);
   });
-  // TODO: only the candidate may see this. There is no login yet.
   app.get('/candidates/:shift/:rollNo/explanation', async (req, res) => {
     const [shift, from, to] = [req.params.shift, req.query.from, req.query.to].map((v) => Number(v) || 0);
     const r = await explanation(pool, shift!, req.params.rollNo, from!, to!);
@@ -67,11 +76,17 @@ export function createApp(pool: pg.Pool, storage: Storage) {
   if (process.env.DEMO_FAULTS === '1') {
     app.post('/demo/reset', async (_req, res) => {
       await pool.query(`TRUNCATE chunks, uploads, sheets, conflicts, answer_keys, scores,
-                        normalisation_runs, results, outbox RESTART IDENTITY`);
+                        normalisation_runs, results, publications, outbox RESTART IDENTITY`);
       res.sendStatus(204);
     });
   }
 
+  // Demo helper for the load test; staff only.
+  app.get('/rolls', async (req, res) => {
+    const like = `${String(req.query.prefix ?? '').replace(/[%_\\]/g, '\\$&')}%`;
+    res.json((await pool.query(
+      'SELECT shift, roll_no AS "rollNo" FROM sheets WHERE roll_no LIKE $1 LIMIT 1000', [like])).rows);
+  });
   // Counts for one roll-number prefix, used by staff and the scenario runner.
   app.get('/summary', async (req, res) => {
     const like = `${String(req.query.prefix ?? '').replace(/[%_\\]/g, '\\$&')}%`;

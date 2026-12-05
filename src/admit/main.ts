@@ -3,11 +3,19 @@ import { createPool } from '../shared/db.js';
 import { cardState, keyOf, progress } from './cards.js';
 import { makeToken, readToken } from './token.js';
 import { s3Storage } from './storage.js';
+import { guard } from '../shared/auth.js';
 
 const pool = createPool();
 const secret = process.env.CARD_SECRET!;
 const storage = await s3Storage(process.env.S3_ENDPOINT!);
 const app = express();
+app.use(guard(process.env.AUTH_SECRET!, [
+  { method: 'GET', path: /^\/verify\/[^/]+$/, allow: 'public' },
+  { method: 'GET', path: /^\/applicants\/([^/]+)\/card$/, allow: ['candidate'], owner: (m) => m[1] },
+  // The QR code holds the same token, so downloading also needs the owner's login.
+  { method: 'GET', path: /^\/cards\/([^/]+)$/, allow: ['candidate'],
+    owner: (m) => readToken(m[1]!, secret)?.applicantId },
+]));
 app.use(express.json());
 
 app.get('/releases/:no/progress', async (req, res) => {
@@ -16,7 +24,6 @@ app.get('/releases/:no/progress', async (req, res) => {
   res.json(p);
 });
 
-// TODO: require the candidate's own login. Until then this exposes seat details by id.
 app.get('/applicants/:id/card', async (req, res) => {
   const { rows } = await pool.query(
     'SELECT release_no, status FROM cards WHERE applicant_id = $1 ORDER BY release_no DESC LIMIT 1',
