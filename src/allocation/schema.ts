@@ -1,0 +1,38 @@
+import { pgTable, text, integer, boolean, bigint, uuid, timestamp, primaryKey, index } from 'drizzle-orm/pg-core';
+export { outbox } from '../shared/schema.js';
+
+export const centres = pgTable('centres', {
+  id: text('id').primaryKey(),
+  district: text('district').notNull(),
+  seats: integer('seats').notNull(),
+  groundSeats: integer('ground_seats').notNull(),
+});
+
+export const applicants = pgTable('applicants', {
+  id: text('id').primaryKey(),
+  appliedAt: bigint('applied_at', { mode: 'number' }).notNull(),
+  preferences: text('preferences').array().notNull(),
+  needsGroundFloor: boolean('needs_ground_floor').notNull(),
+});
+
+export const runs = pgTable('runs', {
+  id: uuid('id').primaryKey(),
+  status: text('status').notNull().default('REQUESTED'), // REQUESTED | DONE
+  placed: integer('placed'),
+  unplaced: integer('unplaced'),
+  inputHash: text('input_hash'),
+  resultHash: text('result_hash'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const assignments = pgTable('assignments', {
+  runId: uuid('run_id').notNull().references(() => runs.id),
+  applicantId: text('applicant_id').notNull(),
+  centreId: text('centre_id').notNull(),
+  shift: integer('shift').notNull(),
+  groundFloor: boolean('ground_floor').notNull(),
+  preferenceRank: integer('preference_rank'),
+}, (t) => [
+  primaryKey({ columns: [t.runId, t.applicantId] }), // one seat per candidate per run
+  index('assignments_centre').on(t.runId, t.centreId, t.shift),
+]);

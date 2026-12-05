@@ -53,6 +53,16 @@ export function createApp(pool: pg.Pool, gateway: Gateway, secret: string) {
     res.status(202).json({ orderId: p.order_id, status: 'PENDING' });
   });
 
+  // For the scenario runner. TODO: restrict to the owner and staff.
+  app.get('/applications/:id/payments', async (req, res) => {
+    const { rows } = await pool.query(
+      `SELECT order_id AS "orderId", status FROM payments WHERE application_id = $1`, [req.params.id]);
+    const events = await pool.query(
+      `SELECT count(*)::int AS n FROM outbox WHERE type = 'fee.paid' AND payload->>'applicationId' = $1`,
+      [req.params.id]);
+    res.json({ payments: rows, paidEvents: events.rows[0].n });
+  });
+
   app.post('/callbacks/gateway', async (req, res) => {
     const raw = (req.body as Buffer).toString();
     const given = Buffer.from(req.header('x-signature') ?? '');

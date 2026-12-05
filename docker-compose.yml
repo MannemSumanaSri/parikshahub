@@ -1,10 +1,13 @@
 x-app: &app
   build: .
   restart: on-failure
+x-ready: &ready
+  migrate: { condition: service_completed_successfully }
+  rabbitmq: { condition: service_healthy }
 services:
   postgres:
     image: postgres:16-alpine
-    environment: { POSTGRES_PASSWORD: local, POSTGRES_DB: payment }
+    environment: { POSTGRES_PASSWORD: local }
     healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"], interval: 2s, retries: 30 }
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
@@ -13,7 +16,7 @@ services:
   migrate:
     <<: *app
     command: npx tsx src/shared/migrate.ts
-    environment: { DATABASE_URL: "postgres://postgres:local@postgres/payment" }
+    environment: { POSTGRES_URL: "postgres://postgres:local@postgres" }
     depends_on: { postgres: { condition: service_healthy } }
   payment:
     <<: *app
@@ -24,11 +27,48 @@ services:
       AMQP_URL: amqp://rabbitmq
       GATEWAY_URL: http://gateway:4000
       GATEWAY_SECRET: local-demo-only
-    depends_on:
-      migrate: { condition: service_completed_successfully }
-      rabbitmq: { condition: service_healthy }
+    depends_on: *ready
+  reconcile:
+    <<: *app
+    command: npx tsx src/payment/reconcile-main.ts
+    environment:
+      DATABASE_URL: postgres://postgres:local@postgres/payment
+      GATEWAY_URL: http://gateway:4000
+    depends_on: *ready
+  allocation:
+    <<: *app
+    command: npx tsx src/allocation/main.ts
+    ports: ["3001:3001"]
+    environment: { DATABASE_URL: "postgres://postgres:local@postgres/allocation", AMQP_URL: "amqp://rabbitmq" }
+    depends_on: *ready
+  allocation-worker:
+    <<: *app
+    command: npx tsx src/allocation/worker.ts
+    environment: { DATABASE_URL: "postgres://postgres:local@postgres/allocation", AMQP_URL: "amqp://rabbitmq" }
+    depends_on: *ready
   gateway:
     <<: *app
     command: npx tsx src/sim/gateway.ts
     ports: ["4000:4000"]
     environment: { GATEWAY_SECRET: local-demo-only, CALLBACK_URL: "http://payment:3000/callbacks/gateway" }
+  # docker compose run --rm test
+  test:
+    <<: *app
+    profiles: [tools]
+    restart: "no"
+    command: npm test
+    environment:
+      PAYMENT_TEST_URL: postgres://postgres:local@postgres/payment_test
+      ALLOCATION_TEST_URL: postgres://postgres:local@postgres/allocation_test
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  # docker compose run --rm scenario 1
+  scenario:
+    <<: *app
+    profiles: [tools]
+    restart: "no"
+    entrypoint: ["npx", "tsx", "scripts/scenario.ts"]
+    environment:
+      PAYMENT_URL: http://payment:3000
+      ALLOCATION_URL: http://allocation:3001
+      GATEWAY_URL: http://gateway:4000
+    depends_on: [payment, allocation, allocation-worker, gateway]

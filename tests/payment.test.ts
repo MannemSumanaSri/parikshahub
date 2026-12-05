@@ -5,8 +5,9 @@ import type { Server } from 'node:http';
 import { createPool } from '../src/shared/db.js';
 import { relayOnce, handleOnce, type Event } from '../src/shared/messaging.js';
 import { createApp, sign } from '../src/payment/app.js';
+import { reconcileOnce } from '../src/payment/reconcile.js';
 
-const pool = createPool();
+const pool = createPool(process.env.PAYMENT_TEST_URL ?? process.env.DATABASE_URL);
 let server: Server, base = '';
 before(async () => {
   await pool.query('TRUNCATE payments, outbox, inbox');
@@ -15,6 +16,7 @@ before(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 after(async () => { server.close(); await pool.end(); });
+
 
 const pay = async () => (await fetch(`${base}/applications/app-1/pay`, { method: 'POST' })).json() as
   Promise<{ orderId: string; status: string }>;
@@ -48,4 +50,14 @@ test('outbox survives a failed publish; consumer ignores repeats', async () => {
   const run = () => handleOnce(pool, 'test', sent[0]!, async () => { effects++; });
   await Promise.all([run(), run(), run()]);
   assert.equal(effects, 1);
+});
+
+test('reconciliation settles an order whose callback never arrived, once', async () => {
+  await fetch(`${base}/applications/app-2/pay`, { method: 'POST' });
+  assert.equal(await reconcileOnce(pool, async () => 'UNKNOWN', 0), 0);
+  await Promise.all([1, 2, 3].map(() => reconcileOnce(pool, async () => 'SUCCESS', 0)));
+  const r = await (await fetch(`${base}/applications/app-2/payments`)).json() as
+    { payments: { status: string }[]; paidEvents: number };
+  assert.deepEqual(r.payments.map((p) => p.status), ['PAID']);
+  assert.equal(r.paidEvents, 1);
 });

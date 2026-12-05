@@ -6,6 +6,7 @@ export const payments = pgTable('payments', {
   applicationId: text('application_id').notNull(),
   amountPaise: integer('amount_paise').notNull(),
   status: text('status').notNull().default('PENDING'), // PENDING | PAID | DUPLICATE
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   // One live order, and at most one successful charge, per application.
   uniqueIndex('one_pending_order').on(t.applicationId).where(sql`status = 'PENDING'`),

@@ -26,4 +26,12 @@ app.post('/charge', (req, res) => {
 app.get('/status/:orderId', (req, res) =>
   res.json({ status: charged.has(req.params.orderId) ? 'SUCCESS' : 'UNKNOWN' }));
 
+// Re-sends the success callback now: stands in for one arriving an hour late.
+app.post('/replay/:orderId', async (req, res) => {
+  const body = JSON.stringify({ orderId: req.params.orderId, status: 'SUCCESS' });
+  const r = await fetch(callbackUrl, { method: 'POST', body,
+    headers: { 'content-type': 'application/json', 'x-signature': sign(body, secret) } });
+  res.json({ delivered: r.status });
+});
+
 app.listen(4000);

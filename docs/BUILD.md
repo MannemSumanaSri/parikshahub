@@ -1,12 +1,11 @@
 # Build plan
 
 ## Run what exists
-    npm ci
-    docker compose up --build        # payment, gateway simulator, Postgres, RabbitMQ
-    npm test                         # needs DATABASE_URL pointing at a migrated, disposable database
-    npm run bench                    # allocation for 9 lakh, twice
-
-The tests TRUNCATE the payment tables. Never point them at data you want to keep.
+    docker compose up --build -d
+    docker compose run --rm --build test                 # uses the *_test databases only
+    docker compose run --rm --build scenario 1
+    docker compose run --rm --build scenario 2           # add --applicants 900000 for full size
+    docker compose up -d --scale allocation-worker=3     # more copies of a worker
 
 ## Services (each owns its database; events through RabbitMQ)
 | Service | Owns | Workers | Publishes |
@@ -46,9 +45,17 @@ Sun 21:00-23:00  9. solution.md, README, fresh-clone check, submit. Stop pushing
 - A shift with zero deviation stops the run for a human.
 - Final merit tie-break after date of birth is application id (not in the brief).
 
+## Allocation decisions (stage 2)
+- A run is one database transaction: a killed worker leaves nothing behind and the message is redelivered.
+- Capacity is checked again in the database before commit.
+- Applicants and centres are seeded demo data. They should arrive as events (application, fee.paid).
+
 ## Open gaps in this code
-- No applicant authentication. No status-query reconciliation. No refunds.
-- The allocation is an in-memory function only: no service, persistence or worker.
-- Scoring is pure functions only. The consumer helper has no consumer yet.
-- RabbitMQ code and docker compose have not been run.
+- No authentication anywhere, including the staff and seed endpoints.
+- No refunds. fee.paid and allocation.completed have no consumer yet.
+- Allocation input is not frozen: do not change applicants or centres during a run.
+  Reseeding while a run is queued sends that message to the dead-letter queue.
+- No publish or "current run" step, and no rule yet that only one run is in force.
+- Scenarios 4 and 7 are not built. Scenario 10 has pure functions only.
+- Only two services (payment, allocation); the minimum is three.
 - Secrets in compose are local demo values only.
