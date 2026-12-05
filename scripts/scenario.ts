@@ -1,4 +1,4 @@
-/** Runs a scenario against the running platform: scenario.ts <1|2> [--seed N] [--applicants N] */
+/** Runs a scenario against the running platform: scenario.ts <1|2|4> [--seed N] [--applicants N] */
 import assert from 'node:assert/strict';
 
 const [which, ...rest] = process.argv.slice(2);
@@ -9,6 +9,7 @@ const opt = (name: string, fallback: number) => {
 const PAYMENT = process.env.PAYMENT_URL ?? 'http://localhost:3000';
 const ALLOCATION = process.env.ALLOCATION_URL ?? 'http://localhost:3001';
 const GATEWAY = process.env.GATEWAY_URL ?? 'http://localhost:4000';
+const ADMIT = process.env.ADMIT_URL ?? 'http://localhost:3002';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function call<T>(url: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
@@ -65,7 +66,34 @@ async function scenario2(seed: number, count: number) {
   console.log('PASS: no centre overfilled, accessibility met, identical results');
 }
 
+async function scenario4(seed: number, count: number) {
+  await call(`${ALLOCATION}/demo/seed`, { applicants: count, seed });
+  const { runId } = await call<{ runId: string }>(`${ALLOCATION}/runs`, undefined, 'POST');
+  await until('allocation run', async () =>
+    (await call<{ status: string }>(`${ALLOCATION}/runs/${runId}`)).status === 'DONE' || false, 600);
+  await call(`${ADMIT}/demo/faults/crash-worker`, { afterCards: Math.floor(count / 2) });
+  const rel = await call<{ releaseNo: number; total: number }>(`${ALLOCATION}/runs/${runId}/release`, undefined, 'POST');
+  console.log(`released ${rel.total} seats; the worker will crash after ${Math.floor(count / 2)} cards`);
+  const started = Date.now();
+  await until('all cards', async () => {
+    const r = await fetch(`${ADMIT}/releases/${rel.releaseNo}/progress`);
+    if (!r.ok) return false;
+    const p = await r.json() as { total: number; received: number; ready: number };
+    assert.ok(p.received <= p.total && p.ready <= p.received, 'duplicate cards');
+    console.log(p);
+    return p.ready === p.total || false;
+  }, 120 + count / 20);
+  assert.deepEqual(await call(`${ADMIT}/demo/faults`), [], 'the crash never happened');
+  const card = await call<{ download: string; verify: string }>(`${ADMIT}/applicants/a0/card`);
+  const pdf = await fetch(`${ADMIT}${card.download}`);
+  assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 4).toString(), '%PDF');
+  assert.equal((await call<{ valid: boolean }>(`${ADMIT}${card.verify}`)).valid, true);
+  console.log({ seconds: (Date.now() - started) / 1000 });
+  console.log('PASS: worker crashed halfway; every card was made, none twice');
+}
+
 const seed = opt('seed', 42);
 if (which === '1') await scenario1(seed);
 else if (which === '2') await scenario2(seed, opt('applicants', 20_000));
-else throw new Error('usage: scenario.ts <1|2> [--seed N] [--applicants N]');
+else if (which === '4') await scenario4(seed, opt('applicants', 1_000));
+else throw new Error('usage: scenario.ts <1|2|4> [--seed N] [--applicants N]');

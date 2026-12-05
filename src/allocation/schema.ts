@@ -1,5 +1,7 @@
-import { pgTable, text, integer, boolean, bigint, uuid, timestamp, primaryKey, index } from 'drizzle-orm/pg-core';
+import { pgTable, text, integer, boolean, bigint, uuid, timestamp, primaryKey, index, pgSequence } from 'drizzle-orm/pg-core';
 export { outbox } from '../shared/schema.js';
+
+export const releaseNumbers = pgSequence('release_numbers');
 
 export const centres = pgTable('centres', {
   id: text('id').primaryKey(),
@@ -22,6 +24,7 @@ export const runs = pgTable('runs', {
   unplaced: integer('unplaced'),
   inputHash: text('input_hash'),
   resultHash: text('result_hash'),
+  releaseNo: integer('release_no'), // set once, when seats are released
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

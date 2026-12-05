@@ -8,6 +8,13 @@
       "when": 1796454248953,
       "tag": "0000_ancient_mauler",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796455096523,
+      "tag": "0001_uneven_madame_masque",
+      "breakpoints": true
     }
   ]
 }

@@ -22,4 +22,5 @@ const base = process.env.POSTGRES_URL!; // server URL without a database name
 for (const suffix of ['', '_test']) {
   await setUp(`${base}/payment${suffix}`, './drizzle');
   await setUp(`${base}/allocation${suffix}`, './drizzle-allocation');
+  await setUp(`${base}/admit${suffix}`, './drizzle-admit');
 }

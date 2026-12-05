@@ -1,7 +1,7 @@
 import express from 'express';
 import { createPool } from '../shared/db.js';
 import { connectBroker, relayOnce } from '../shared/messaging.js';
-import { requestRun, report, seedDemo } from './run.js';
+import { requestRun, report, seedDemo, release } from './run.js';
 
 const pool = createPool();
 const broker = await connectBroker(process.env.AMQP_URL!);
@@ -22,6 +22,12 @@ app.get('/runs/:id', async (req, res) => {
   const r = await report(pool, req.params.id);
   if (!r) return res.sendStatus(404);
   res.json(r);
+});
+app.post('/runs/:id/release', async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/.test(req.params.id)) return res.sendStatus(404);
+  const r = await release(pool, req.params.id);
+  if (!r) return res.status(409).json({ error: 'run is not finished' });
+  res.status(202).json(r);
 });
 app.listen(3001);
 

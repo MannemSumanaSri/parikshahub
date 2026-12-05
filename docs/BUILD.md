@@ -5,6 +5,8 @@
     docker compose run --rm --build test                 # uses the *_test databases only
     docker compose run --rm --build scenario 1
     docker compose run --rm --build scenario 2           # add --applicants 900000 for full size
+    docker compose run --rm --build scenario 4           # card worker crashes halfway
+    docker compose up -d --scale card-worker=3
     docker compose up -d --scale allocation-worker=3     # more copies of a worker
 
 ## Services (each owns its database; events through RabbitMQ)
@@ -52,10 +54,12 @@ Sun 21:00-23:00  9. solution.md, README, fresh-clone check, submit. Stop pushing
 
 ## Open gaps in this code
 - No authentication anywhere, including the staff and seed endpoints.
-- No refunds. fee.paid and allocation.completed have no consumer yet.
+- No refunds. fee.paid and allocation.completed have no consumer; the broker drops them
+  (they remain in the outbox table).
+- Admit cards: placeholder photo, no applicant login, no urgent queue (scenario 5).
+- Between a release and the arrival of its first batch, older cards still verify as valid.
 - Allocation input is not frozen: do not change applicants or centres during a run.
   Reseeding while a run is queued sends that message to the dead-letter queue.
 - No publish or "current run" step, and no rule yet that only one run is in force.
-- Scenarios 4 and 7 are not built. Scenario 10 has pure functions only.
-- Only two services (payment, allocation); the minimum is three.
+- Scenario 7 is not built. Scenario 10 has pure functions only.
 - Secrets in compose are local demo values only.

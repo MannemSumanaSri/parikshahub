@@ -3,6 +3,11 @@ import type pg from 'pg';
 import { tx } from './db.js';
 
 export const EXCHANGE = 'events';
+/** Every publisher declares every queue, so nothing is dropped before a worker first starts. */
+export const QUEUES: Record<string, string> = {
+  'allocation.run': 'allocation.requested',
+  'cards.generate': 'seats.released',
+};
 export type Event = { id: string; type: string; version: number; correlationId: string; payload: unknown };
 
 /** Publishes committed outbox rows. A crash can repeat a message, never lose one. */
@@ -36,6 +41,11 @@ export async function connectBroker(url: string) {
   const conn = await amqp.connect(url);
   const ch = await conn.createConfirmChannel();
   await ch.assertExchange(EXCHANGE, 'topic', { durable: true });
+  for (const [queue, key] of Object.entries(QUEUES)) {
+    await ch.assertQueue(`${queue}.dead`, { durable: true });
+    await ch.assertQueue(queue, { durable: true });
+    await ch.bindQueue(queue, EXCHANGE, key);
+  }
   return {
     conn, ch,
     async publish(e: Event) {
@@ -43,11 +53,9 @@ export async function connectBroker(url: string) {
       await ch.waitForConfirms();
     },
     /** Work queue with delayed retries and a dead-letter queue. Run N copies to scale. */
-    async consume(queue: string, key: string, handler: (e: Event) => Promise<void>, maxRetries = 5) {
-      await ch.assertQueue(`${queue}.dead`, { durable: true });
-      await ch.assertQueue(queue, { durable: true });
-      await ch.bindQueue(queue, EXCHANGE, key);
-      await ch.prefetch(10);
+    async consume(queue: string, handler: (e: Event) => Promise<void>, prefetch = 1, maxRetries = 5) {
+      if (!QUEUES[queue]) throw new Error(`undeclared queue ${queue}`);
+      await ch.prefetch(prefetch);
       await ch.consume(queue, async (msg) => {
         if (!msg) return;
         try {

@@ -84,6 +84,30 @@ export async function executeRun(pool: pg.Pool, runId: string) {
   });
 }
 
+/**
+ * Announces a finished run's seats in batches. A higher release number supersedes lower ones.
+ * Releasing the same run again returns the same number and publishes nothing.
+ */
+export async function release(pool: pg.Pool, runId: string, batchSize = 500) {
+  return tx(pool, async (c) => {
+    const run = (await c.query(
+      'SELECT status, placed, release_no FROM runs WHERE id = $1 FOR UPDATE', [runId])).rows[0];
+    if (!run || run.status !== 'DONE') return null;
+    if (run.release_no !== null) return { releaseNo: run.release_no as number, total: run.placed as number };
+    const releaseNo = (await c.query(`SELECT nextval('release_numbers')::int AS n`)).rows[0].n as number;
+    await c.query('UPDATE runs SET release_no = $2 WHERE id = $1', [runId, releaseNo]);
+    await c.query(
+      `INSERT INTO outbox (type, correlation_id, payload)
+       SELECT 'seats.released', $1::text, jsonb_build_object('releaseNo', $2::int, 'total', $3::int,
+         'seats', jsonb_agg(jsonb_build_object('applicantId', applicant_id, 'centreId', centre_id,
+                  'shift', shift) ORDER BY applicant_id))
+       FROM (SELECT *, (row_number() OVER (ORDER BY applicant_id) - 1) / $4::int AS batch
+             FROM assignments WHERE run_id = $1::uuid) a
+       GROUP BY batch`, [runId, releaseNo, run.placed, batchSize]);
+    return { releaseNo, total: run.placed as number };
+  });
+}
+
 /** Number of (centre, shift) pairs over total or ground-floor capacity. */
 export async function overfilled(c: pg.Pool | pg.PoolClient, runId: string): Promise<number> {
   const { rows } = await c.query(

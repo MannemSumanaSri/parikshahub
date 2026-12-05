@@ -46,6 +46,32 @@ services:
     command: npx tsx src/allocation/worker.ts
     environment: { DATABASE_URL: "postgres://postgres:local@postgres/allocation", AMQP_URL: "amqp://rabbitmq" }
     depends_on: *ready
+  objects:
+    image: chrislusf/seaweedfs:4.56
+    command: server -s3 -dir=/data -volume.max=100
+    environment: { AWS_ACCESS_KEY_ID: local, AWS_SECRET_ACCESS_KEY: local-demo-only }
+    healthcheck: { test: ["CMD", "nc", "-z", "127.0.0.1", "8333"], interval: 3s, retries: 40 }
+  admit:
+    <<: *app
+    command: npx tsx src/admit/main.ts
+    ports: ["3002:3002"]
+    environment: &admit
+      DATABASE_URL: postgres://postgres:local@postgres/admit
+      AMQP_URL: amqp://rabbitmq
+      S3_ENDPOINT: http://objects:8333
+      CARD_SECRET: local-demo-only
+      S3_KEY: local
+      S3_SECRET: local-demo-only
+      DEMO_FAULTS: "1"
+    depends_on: &admit-ready
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+      objects: { condition: service_healthy }
+  card-worker:
+    <<: *app
+    command: npx tsx src/admit/worker.ts
+    environment: *admit
+    depends_on: *admit-ready
   gateway:
     <<: *app
     command: npx tsx src/sim/gateway.ts
@@ -60,6 +86,7 @@ services:
     environment:
       PAYMENT_TEST_URL: postgres://postgres:local@postgres/payment_test
       ALLOCATION_TEST_URL: postgres://postgres:local@postgres/allocation_test
+      ADMIT_TEST_URL: postgres://postgres:local@postgres/admit_test
     depends_on: { migrate: { condition: service_completed_successfully } }
   # docker compose run --rm scenario 1
   scenario:
@@ -71,4 +98,5 @@ services:
       PAYMENT_URL: http://payment:3000
       ALLOCATION_URL: http://allocation:3001
       GATEWAY_URL: http://gateway:4000
-    depends_on: [payment, allocation, allocation-worker, gateway]
+      ADMIT_URL: http://admit:3002
+    depends_on: [payment, allocation, allocation-worker, gateway, admit, card-worker]
