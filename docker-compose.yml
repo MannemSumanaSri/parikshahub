@@ -1,0 +1,34 @@
+x-app: &app
+  build: .
+  restart: on-failure
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_PASSWORD: local, POSTGRES_DB: payment }
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"], interval: 2s, retries: 30 }
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    ports: ["15672:15672"]
+    healthcheck: { test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"], interval: 5s, retries: 30 }
+  migrate:
+    <<: *app
+    command: npx tsx src/shared/migrate.ts
+    environment: { DATABASE_URL: "postgres://postgres:local@postgres/payment" }
+    depends_on: { postgres: { condition: service_healthy } }
+  payment:
+    <<: *app
+    command: npx tsx src/payment/main.ts
+    ports: ["3000:3000"]
+    environment:
+      DATABASE_URL: postgres://postgres:local@postgres/payment
+      AMQP_URL: amqp://rabbitmq
+      GATEWAY_URL: http://gateway:4000
+      GATEWAY_SECRET: local-demo-only
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+  gateway:
+    <<: *app
+    command: npx tsx src/sim/gateway.ts
+    ports: ["4000:4000"]
+    environment: { GATEWAY_SECRET: local-demo-only, CALLBACK_URL: "http://payment:3000/callbacks/gateway" }

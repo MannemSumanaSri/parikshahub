@@ -1,0 +1,54 @@
+# Build plan
+
+## Run what exists
+    npm ci
+    docker compose up --build        # payment, gateway simulator, Postgres, RabbitMQ
+    npm test                         # needs DATABASE_URL pointing at a migrated, disposable database
+    npm run bench                    # allocation for 9 lakh, twice
+
+The tests TRUNCATE the payment tables. Never point them at data you want to keep.
+
+## Services (each owns its database; events through RabbitMQ)
+| Service | Owns | Workers | Publishes |
+|---|---|---|---|
+| application/payment | applicants, payments | reconcile, refund | fee.paid, fee.duplicate |
+| allocation/admit | centres, seats, cards | allocate, pdf (urgent and bulk queues) | seat.allocated, card.issued |
+| scanning/scoring | sheets, keys, scores | ingest, score | sheet.received, scoring.completed |
+| results/notify | read models, deliveries | publish, notify | result.published |
+
+RabbitMQ is chosen for per-message ack, delayed retry, dead-lettering and priority by separate queues.
+It does not keep history, so rebuilds (scenario 18) need an append-only event table.
+
+## Steps, in order (IST)
+Sat 10:00-11:30  1. Repo, compose, migrations, outbox, inbox. Check `docker compose up` from a fresh clone.
+Sat 11:30-13:00  2. Scenario 1: add a reconcile worker that calls GET /status for old PENDING orders and
+                    calls markPaid. Applicant login and ownership check. Refund worker for fee.duplicate.
+Sat 14:00-17:00  3. Scenario 2: tables centres and seats. Unique (run_id, applicant_id). Job keyed by a hash
+                    of the input; compute with allocate(), bulk insert and outbox row in one transaction.
+Sat 17:00-21:00  4. Scenario 4: card_jobs(run_id, applicant_id, version) unique; one queue message per chunk
+                    of 500; PDF with photo and signed QR to MinIO under a deterministic key; mark done after
+                    upload. A killed worker's message is redelivered and finished rows are skipped.
+Sun 08:00-11:00  5. Scenario 7: sheets unique on (exam, shift, roll_no); resumable multipart upload; verify
+                    checksum; same bytes = no-op; different bytes for the same sheet = review, never overwrite.
+Sun 11:00-15:00  6. Scenario 10: immutable key versions; scores unique (sheet_id, key_version); normalisation
+                    run starts only when scored = expected; store stats with each version; use explain().
+Sun 15:00-18:00  7. Scenario runner: `npm run scenario -- <n> --seed 42`, fault switches, then invariant queries.
+Sun 18:00-21:00  8. React screens (plain), OpenAPI, events.md, load test.
+Sun 21:00-23:00  9. solution.md, README, fresh-clone check, submit. Stop pushing before 23:59.
+
+## Decisions already taken in the code (confirm or change)
+- Allocation: accessibility applicants first, then application time; each gets the best preference with room.
+  If all three are full, any district with room. Cost: an early applicant without needs can lose a district
+  to a later applicant with needs.
+- The allocator assigns the shift (the one with most free seats).
+- Scribe is not modelled. Decide whether it needs a room or only a flag.
+- Standard deviation is the population one, over present and scored candidates.
+- A shift with zero deviation stops the run for a human.
+- Final merit tie-break after date of birth is application id (not in the brief).
+
+## Open gaps in this code
+- No applicant authentication. No status-query reconciliation. No refunds.
+- The allocation is an in-memory function only: no service, persistence or worker.
+- Scoring is pure functions only. The consumer helper has no consumer yet.
+- RabbitMQ code and docker compose have not been run.
+- Secrets in compose are local demo values only.
