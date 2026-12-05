@@ -1,0 +1,20 @@
+import { createPool } from '../shared/db.js';
+import { connectBroker } from '../shared/messaging.js';
+import { s3Storage } from '../shared/storage.js';
+import { processSheet, scoreAll } from './score.js';
+
+const pool = createPool();
+const storage = await s3Storage(process.env.S3_ENDPOINT!, 'answer-sheets');
+const broker = await connectBroker(process.env.AMQP_URL!);
+broker.conn.on('close', () => process.exit(1));
+
+await broker.consume('keys.score', async (e) => {
+  const { shift, version } = e.payload as { shift: number; version: number };
+  const scored = await scoreAll(pool, shift, version);
+  console.log(JSON.stringify({ correlationId: e.correlationId, shift, version, scored }));
+});
+await broker.consume('sheets.read', async (e) => {
+  const { shift, rollNo } = e.payload as { shift: number; rollNo: string };
+  await processSheet(pool, storage, shift, rollNo);
+  console.log(JSON.stringify({ correlationId: e.correlationId, shift, rollNo }));
+}, 10);

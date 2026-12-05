@@ -7,7 +7,7 @@
     "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
     "typecheck": "tsc",
     "bench": "tsx scripts/bench-allocation.ts",
-    "db:generate": "drizzle-kit generate && drizzle-kit generate --config drizzle.allocation.config.ts && drizzle-kit generate --config drizzle.admit.config.ts",
+    "db:generate": "drizzle-kit generate && drizzle-kit generate --config drizzle.allocation.config.ts && drizzle-kit generate --config drizzle.admit.config.ts && drizzle-kit generate --config drizzle.scoring.config.ts",
     "scenario": "tsx scripts/scenario.ts"
   },
   "keywords": [],

@@ -1,0 +1,49 @@
+import { pgTable, text, integer, jsonb, timestamp, primaryKey } from 'drizzle-orm/pg-core';
+export { outbox } from '../shared/schema.js';
+
+export const uploads = pgTable('uploads', {
+  id: text('id').primaryKey(), // hash of shift, roll number and content
+  shift: integer('shift').notNull(),
+  rollNo: text('roll_no').notNull(),
+  sha256: text('sha256').notNull(),
+  size: integer('size').notNull(),
+});
+
+export const chunks = pgTable('chunks', {
+  uploadId: text('upload_id').notNull().references(() => uploads.id),
+  n: integer('n').notNull(),
+}, (t) => [primaryKey({ columns: [t.uploadId, t.n] })]);
+
+export const sheets = pgTable('sheets', {
+  shift: integer('shift').notNull(),
+  rollNo: text('roll_no').notNull(),
+  sha256: text('sha256').notNull(),
+  objectKey: text('object_key').notNull(),
+  hubId: text('hub_id').notNull(),
+  status: text('status').notNull().default('RECEIVED'), // RECEIVED | READ | REVIEW | CORRUPT
+  answers: text('answers'),
+}, (t) => [primaryKey({ columns: [t.shift, t.rollNo] })]); // one sheet per candidate
+
+// Same candidate, different image: kept for a person to resolve, never overwritten.
+export const conflicts = pgTable('conflicts', {
+  shift: integer('shift').notNull(),
+  rollNo: text('roll_no').notNull(),
+  sha256: text('sha256').notNull(),
+  hubId: text('hub_id').notNull(),
+}, (t) => [primaryKey({ columns: [t.shift, t.rollNo, t.sha256] })]);
+
+export const answerKeys = pgTable('answer_keys', {
+  shift: integer('shift').notNull(),
+  version: integer('version').notNull(),
+  items: jsonb('items').notNull(),
+  publishedAt: timestamp('published_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.shift, t.version] })]);
+
+export const scores = pgTable('scores', {
+  shift: integer('shift').notNull(),
+  rollNo: text('roll_no').notNull(),
+  keyVersion: integer('key_version').notNull(),
+  rawQuarters: integer('raw_quarters').notNull(),
+  wrong: integer('wrong').notNull(),
+  sheetSha256: text('sheet_sha256').notNull(), // traces the mark to its image
+}, (t) => [primaryKey({ columns: [t.shift, t.rollNo, t.keyVersion] })]); // never scored twice

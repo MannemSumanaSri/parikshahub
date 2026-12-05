@@ -23,4 +23,5 @@ for (const suffix of ['', '_test']) {
   await setUp(`${base}/payment${suffix}`, './drizzle');
   await setUp(`${base}/allocation${suffix}`, './drizzle-allocation');
   await setUp(`${base}/admit${suffix}`, './drizzle-admit');
+  await setUp(`${base}/scoring${suffix}`, './drizzle-scoring');
 }

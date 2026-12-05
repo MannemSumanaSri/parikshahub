@@ -6,7 +6,9 @@
     docker compose run --rm --build scenario 1
     docker compose run --rm --build scenario 2           # add --applicants 900000 for full size
     docker compose run --rm --build scenario 4           # card worker crashes halfway
+    docker compose run --rm --build scenario 7           # broken and repeated uploads
     docker compose up -d --scale card-worker=3
+    docker compose up -d --scale sheet-worker=3
     docker compose up -d --scale allocation-worker=3     # more copies of a worker
 
 ## Services (each owns its database; events through RabbitMQ)
@@ -61,5 +63,8 @@ Sun 21:00-23:00  9. solution.md, README, fresh-clone check, submit. Stop pushing
 - Allocation input is not frozen: do not change applicants or centres during a run.
   Reseeding while a run is queued sends that message to the dead-letter queue.
 - No publish or "current run" step, and no rule yet that only one run is in force.
-- Scenario 7 is not built. Scenario 10 has pure functions only.
+- Sheet images are a simulated format: there is no real mark recognition.
+- Scoring: no normalisation run yet (scenario 10). Marks are per key version only.
+- No hub authentication. Abandoned partial uploads and chunk objects are never cleaned up.
+- sheet.flagged has no consumer, so nobody is actively notified yet.
 - Secrets in compose are local demo values only.

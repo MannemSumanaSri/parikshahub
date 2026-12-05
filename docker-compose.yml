@@ -72,6 +72,22 @@ services:
     command: npx tsx src/admit/worker.ts
     environment: *admit
     depends_on: *admit-ready
+  scoring:
+    <<: *app
+    command: npx tsx src/scoring/main.ts
+    ports: ["3003:3003"]
+    environment: &scoring
+      DATABASE_URL: postgres://postgres:local@postgres/scoring
+      AMQP_URL: amqp://rabbitmq
+      S3_ENDPOINT: http://objects:8333
+      S3_KEY: local
+      S3_SECRET: local-demo-only
+    depends_on: *admit-ready
+  sheet-worker:
+    <<: *app
+    command: npx tsx src/scoring/worker.ts
+    environment: *scoring
+    depends_on: *admit-ready
   gateway:
     <<: *app
     command: npx tsx src/sim/gateway.ts
@@ -87,6 +103,7 @@ services:
       PAYMENT_TEST_URL: postgres://postgres:local@postgres/payment_test
       ALLOCATION_TEST_URL: postgres://postgres:local@postgres/allocation_test
       ADMIT_TEST_URL: postgres://postgres:local@postgres/admit_test
+      SCORING_TEST_URL: postgres://postgres:local@postgres/scoring_test
     depends_on: { migrate: { condition: service_completed_successfully } }
   # docker compose run --rm scenario 1
   scenario:
@@ -99,4 +116,5 @@ services:
       ALLOCATION_URL: http://allocation:3001
       GATEWAY_URL: http://gateway:4000
       ADMIT_URL: http://admit:3002
-    depends_on: [payment, allocation, allocation-worker, gateway, admit, card-worker]
+      SCORING_URL: http://scoring:3003
+    depends_on: [payment, allocation, allocation-worker, gateway, admit, card-worker, scoring, sheet-worker]

@@ -1,5 +1,7 @@
 /** Runs a scenario against the running platform: scenario.ts <1|2|4> [--seed N] [--applicants N] */
 import assert from 'node:assert/strict';
+import { uploadSheet } from '../src/sim/hub.js';
+import { makeSheet } from '../src/scoring/sheet-format.js';
 
 const [which, ...rest] = process.argv.slice(2);
 const opt = (name: string, fallback: number) => {
@@ -10,6 +12,7 @@ const PAYMENT = process.env.PAYMENT_URL ?? 'http://localhost:3000';
 const ALLOCATION = process.env.ALLOCATION_URL ?? 'http://localhost:3001';
 const GATEWAY = process.env.GATEWAY_URL ?? 'http://localhost:4000';
 const ADMIT = process.env.ADMIT_URL ?? 'http://localhost:3002';
+const SCORING = process.env.SCORING_URL ?? 'http://localhost:3003';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function call<T>(url: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
@@ -92,8 +95,42 @@ async function scenario4(seed: number, count: number) {
   console.log('PASS: worker crashed halfway; every card was made, none twice');
 }
 
+async function scenario7(seed: number, count: number) {
+  const prefix = `s7-${seed}-${Date.now()}-`;
+  let s = (seed % 2147483646) + 1;
+  const rnd = (n: number) => { s = (s * 48271) % 2147483647; return s % n; };
+  const batch = Array.from({ length: count }, (_, i) => {
+    const rollNo = `${prefix}${i}`, shift = 1 + (i % 3);
+    const answers = Array.from({ length: 150 }, () => 'ABCD-'[rnd(5)]).join('');
+    return { shift, rollNo, image: makeSheet(shift, rollNo, answers) };
+  });
+  const items = Array.from({ length: 150 }, () => ({ kind: 'accept', options: ['A'] }));
+  for (const shift of [1, 2, 3]) await call(`${SCORING}/keys/${shift}`, { items });
+
+  for (const scan of batch) assert.equal((await uploadSheet(SCORING, 'hub-1', scan, 2)).status, 'BROKEN');
+  console.log(`hub-1: ${count} uploads broke halfway`);
+  for (const scan of batch) {
+    const r = await uploadSheet(SCORING, 'hub-1', scan);
+    assert.deepEqual([r.status, r.skipped], ['STORED', 2]);
+  }
+  console.log('hub-1: all resumed without resending held chunks');
+  for (let round = 0; round < 2; round++) for (const scan of batch)
+    assert.equal((await uploadSheet(SCORING, 'hub-2', scan)).status, 'DUPLICATE');
+  console.log('hub-2: same batch sent twice, all recognised as duplicates');
+
+  type Summary = { sheets: { status: string; n: number }[]; scores: number; conflicts: number };
+  const done = await until('scoring', async () => {
+    const r = await call<Summary>(`${SCORING}/summary?prefix=${prefix}`);
+    return r.scores === count && r.sheets.every((x) => x.status === 'READ') ? r : false;
+  }, 120);
+  assert.deepEqual(done, { sheets: [{ status: 'READ', n: count }], scores: count, conflicts: 0 });
+  console.log(done);
+  console.log('PASS: no sheet lost, none stored or scored twice');
+}
+
 const seed = opt('seed', 42);
 if (which === '1') await scenario1(seed);
 else if (which === '2') await scenario2(seed, opt('applicants', 20_000));
 else if (which === '4') await scenario4(seed, opt('applicants', 1_000));
-else throw new Error('usage: scenario.ts <1|2|4> [--seed N] [--applicants N]');
+else if (which === '7') await scenario7(seed, opt('sheets', 30));
+else throw new Error('usage: scenario.ts <1|2|4|7> [--seed N] [--applicants N]');
