@@ -112,6 +112,27 @@ services:
     command: npx tsx src/results/worker.ts
     environment: { DATABASE_URL: "postgres://postgres:local@postgres/results", AMQP_URL: "amqp://rabbitmq" }
     depends_on: *ready
+  vendors:
+    <<: *app
+    command: npx tsx src/sim/vendors.ts
+    ports: ["4001:4001"]
+  notify:
+    <<: *app
+    command: npx tsx src/notify/main.ts
+    ports: ["3005:3005"]
+    environment:
+      DATABASE_URL: postgres://postgres:local@postgres/notify
+      AUTH_SECRET: local-demo-only
+      DEMO_FAULTS: "1"
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  notify-worker:
+    <<: *app
+    command: npx tsx src/notify/worker.ts
+    environment:
+      DATABASE_URL: postgres://postgres:local@postgres/notify
+      AMQP_URL: amqp://rabbitmq
+      VENDOR_URL: http://vendors:4001
+    depends_on: *ready
   gateway:
     <<: *app
     command: npx tsx src/sim/gateway.ts
@@ -129,6 +150,7 @@ services:
       ADMIT_TEST_URL: postgres://postgres:local@postgres/admit_test
       SCORING_TEST_URL: postgres://postgres:local@postgres/scoring_test
       RESULTS_TEST_URL: postgres://postgres:local@postgres/results_test
+      NOTIFY_TEST_URL: postgres://postgres:local@postgres/notify_test
     depends_on: { migrate: { condition: service_completed_successfully } }
   # docker compose run --rm scenario 1
   scenario:
@@ -144,7 +166,9 @@ services:
       SCORING_URL: http://scoring:3003
       RESULTS_URL: http://results:3004
       AUTH_SECRET: local-demo-only
-    depends_on: [payment, allocation, allocation-worker, gateway, admit, card-worker, scoring, sheet-worker, results, results-worker]
+      NOTIFY_URL: http://notify:3005
+      VENDORS_URL: http://vendors:4001
+    depends_on: [payment, allocation, allocation-worker, gateway, admit, card-worker, scoring, sheet-worker, results, results-worker, notify, notify-worker, vendors]
   # docker compose run --rm --build loadtest
   loadtest:
     <<: *app

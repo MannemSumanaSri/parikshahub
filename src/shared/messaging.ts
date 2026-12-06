@@ -11,6 +11,7 @@ export const QUEUES: Record<string, string> = {
   'keys.score': 'key.published',
   'normalise.run': 'normalisation.requested',
   'results.apply': 'results.published',
+  'notify.results': 'results.published',
 };
 export type Event = { id: string; type: string; version: number; correlationId: string; payload: unknown };
 

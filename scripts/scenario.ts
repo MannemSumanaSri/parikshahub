@@ -26,6 +26,8 @@ const GATEWAY = process.env.GATEWAY_URL ?? 'http://localhost:4000';
 const ADMIT = process.env.ADMIT_URL ?? 'http://localhost:3002';
 const SCORING = process.env.SCORING_URL ?? 'http://localhost:3003';
 const RESULTS = process.env.RESULTS_URL ?? 'http://localhost:3004';
+const NOTIFY = process.env.NOTIFY_URL ?? 'http://localhost:3005';
+const VENDORS = process.env.VENDORS_URL ?? 'http://localhost:4001';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function call<T>(url: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
@@ -256,6 +258,32 @@ async function scenario12(seed: number, count: number) {
   }
 }
 
+async function scenario13(seed: number, count: number) {
+  const prefix = `s13-${Date.now()}-`;
+  try {
+    await call(`${VENDORS}/faults`, { dropRate: 0.02, seed, smsPerSecond: 100, whatsappDelayMs: 4000 });
+    const r = await fetch(`${NOTIFY}/demo/notify`, { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ count, prefix }) });
+    assert.equal(r.status, 202);
+    const started = Date.now();
+    type Report = { candidates: number; reached: number; counts: unknown[] };
+    const done = await until('everyone reached', async () => {
+      const s = await call<Report>(`${NOTIFY}/report?prefix=${prefix}`);
+      return s.reached === count ? s : false;
+    }, 120 + count / 40);
+    const vendor = await call<{ sms: number; smsDropped: number; whatsapp: number; sentTwice: number }>(
+      `${VENDORS}/stats?prefix=${prefix}`);
+    console.log({ seconds: (Date.now() - started) / 1000, ...done, vendor });
+    assert.equal(vendor.sms, count);
+    assert.ok(vendor.smsDropped > 0, 'the fault never dropped anything: use more candidates');
+    assert.equal(vendor.whatsapp, vendor.smsDropped);
+    assert.equal(vendor.sentTwice, 0);
+    console.log(`PASS: ${vendor.smsDropped} silent drops found and reached by WhatsApp; no duplicates`);
+  } finally {
+    await call(`${VENDORS}/faults`, {});
+  }
+}
+
 const seed = opt('seed', 42);
 if (which === '1') await scenario1(seed);
 else if (which === '2') await scenario2(seed, opt('applicants', 20_000));
@@ -263,4 +291,5 @@ else if (which === '4') await scenario4(seed, opt('applicants', 1_000));
 else if (which === '7') await scenario7(seed, opt('sheets', 30));
 else if (which === '10') await scenario10(seed, opt('sheets', 60));
 else if (which === '12') await scenario12(seed, opt('sheets', 60));
-else throw new Error('usage: scenario.ts <1|2|4|7|10|12> [--seed N] [--applicants N] [--sheets N]');
+else if (which === '13') await scenario13(seed, opt('candidates', 1_000));
+else throw new Error('usage: scenario.ts <1|2|4|7|10|12|13> [--seed N] [--applicants N] [--sheets N] [--candidates N]');
