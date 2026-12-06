@@ -7,13 +7,6 @@ on one server (payment, allocation, admit, scoring, results, notify), RabbitMQ, 
 six services, their workers, two simulator processes and a small web page (port 8080).
 Everything below about production is a plan, with only the measured figures actually measured.
 
-**Before any public deployment** (the compose file is for local demonstration only):
-- Replace every `local-demo-only` secret. They are in a public repository, so anyone could forge a login.
-- Replace the demo accounts, and remove `DEMO_FAULTS` unless the demo switches are intended.
-- Do not expose RabbitMQ, the simulators or their fault switches. Put the APIs behind HTTPS.
-- Add named volumes. Without them `docker compose down` loses database, queue and file data.
-- Change `restart: on-failure` to `unless-stopped` so services return after a host restart.
-
 ## Running it
     docker compose up -d --scale card-worker=4
     docker compose ps -a

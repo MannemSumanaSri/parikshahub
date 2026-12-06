@@ -1,4 +1,4 @@
-# How to check this project (no deployment needed)
+# How to check this project
 
 Everything runs on one computer with Docker. Nothing is hosted, and no payment or account is needed.
 
