@@ -24,6 +24,7 @@ Only Docker with Compose is needed.
     docker compose ps
 
 Open the web page at http://localhost:8080. Demo applicants and centres can be created from the staff screen.
+Creating new demo data replaces the existing demo allocation data.
 
 | What | URL |
 |---|---|
