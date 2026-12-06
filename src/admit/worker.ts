@@ -1,6 +1,6 @@
 import { createPool } from '../shared/db.js';
 import { connectBroker } from '../shared/messaging.js';
-import { processBatch, type SeatBatch } from './cards.js';
+import { processBatch, regenerate, type SeatBatch } from './cards.js';
 import { s3Storage } from './storage.js';
 
 const pool = createPool();
@@ -20,9 +20,17 @@ async function maybeCrash() {
   }
 }
 
-await broker.consume('cards.generate', async (e) => {
+const deps = { pool, storage, secret: process.env.CARD_SECRET!,
+  publicUrl: process.env.PUBLIC_URL ?? 'http://localhost:3002', afterCard: maybeCrash };
+
+// Urgent work (reissued cards, photo changes) is always taken before the bulk queue.
+await broker.consumeInOrder(['cards.urgent', 'cards.generate'], async (e) => {
+  if (e.type === 'card.regenerate') {
+    const made = await regenerate(deps, e.payload as { releaseNo: number; applicantId: string; version: number });
+    console.log(JSON.stringify({ correlationId: e.correlationId, urgent: 'photo', made }));
+    return;
+  }
   const batch = e.payload as SeatBatch;
-  const made = await processBatch({ pool, storage, secret: process.env.CARD_SECRET!,
-    publicUrl: process.env.PUBLIC_URL ?? 'http://localhost:3002', afterCard: maybeCrash }, batch);
-  console.log(JSON.stringify({ correlationId: e.correlationId, releaseNo: batch.releaseNo, made }));
+  const made = await processBatch(deps, batch);
+  console.log(JSON.stringify({ correlationId: e.correlationId, type: e.type, releaseNo: batch.releaseNo, made }));
 });

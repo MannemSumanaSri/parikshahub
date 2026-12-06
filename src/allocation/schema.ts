@@ -8,6 +8,7 @@ export const centres = pgTable('centres', {
   district: text('district').notNull(),
   seats: integer('seats').notNull(),
   groundSeats: integer('ground_seats').notNull(),
+  cancelled: boolean('cancelled').notNull().default(false),
 });
 
 export const applicants = pgTable('applicants', {
@@ -25,6 +26,8 @@ export const runs = pgTable('runs', {
   inputHash: text('input_hash'),
   resultHash: text('result_hash'),
   releaseNo: integer('release_no'), // set once, when seats are released
+  // Set for a run that only re-places the people of a cancelled centre, starting from this run.
+  baseRunId: uuid('base_run_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

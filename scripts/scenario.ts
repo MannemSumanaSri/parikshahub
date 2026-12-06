@@ -1,4 +1,4 @@
-/** Runs a scenario against the running platform: scenario.ts <1|2|4|7|10> [--seed N] [--applicants N] */
+/** Runs a scenario against the running platform: scenario.ts <1|2|3|4|7|10|12|13> [--seed N] [--applicants N] */
 import assert from 'node:assert/strict';
 import { uploadSheet } from '../src/sim/hub.js';
 import { makeSheet } from '../src/scoring/sheet-format.js';
@@ -284,12 +284,97 @@ async function scenario13(seed: number, count: number) {
   }
 }
 
+
+type Progress = { total: number; received: number; ready: number };
+const progressOf = async (releaseNo: number): Promise<Progress> => {
+  const r = await fetch(`${ADMIT}/releases/${releaseNo}/progress`); // 404 until the first batch arrives
+  return r.ok ? await r.json() as Progress : { total: 0, received: 0, ready: 0 };
+};
+const cardOf = (id: string) => call<{ status: string; download: string | null; verify: string }>(`${ADMIT}/applicants/${id}/card`);
+const checkQr = async (verify: string) => (await fetch(`${ADMIT}${verify}`)).json() as Promise<{ valid: boolean; centreId?: string; shift?: number }>;
+
+async function scenario3(seed: number, count: number) {
+  await call(`${VENDORS}/faults`, {});
+  console.log('seeding (replaces allocation demo data)', await call(`${ALLOCATION}/demo/seed`, { applicants: count, seed }));
+  const finish = async (runId: string) => until('allocation run', async () => {
+    const s = await call<{ status: string; placed: number; unplaced: number; overfilled: number; unmetAccessibility: number }>(
+      `${ALLOCATION}/runs/${runId}`);
+    return s.status === 'DONE' ? s : false;
+  }, 600);
+  const first = await call<{ runId: string }>(`${ALLOCATION}/runs`, undefined, 'POST');
+  const before = await finish(first.runId);
+  const rel1 = await call<{ releaseNo: number; total: number }>(`${ALLOCATION}/runs/${first.runId}/release`, undefined, 'POST');
+  console.log(`release ${rel1.releaseNo}: ${rel1.total} cards are being made in the background`);
+
+  // Wait for the first batch of cards, and keep some of the old QR codes to check afterwards.
+  await until('first cards', async () => (await progressOf(rel1.releaseNo)).ready >= 100 || false, 300);
+  const sample = (await call<{ cards: { applicantId: string; centreId: string; shift: number; status: string }[] }>(
+    `${ADMIT}/releases/${rel1.releaseNo}/cards?limit=500`)).cards.filter((c) => c.status === 'READY');
+  const old = await Promise.all(sample.map(async (c) => ({ ...c, verify: (await cardOf(c.applicantId)).verify })));
+  const atCancelled = old.filter((c) => c.centreId === 'c000').length;
+  console.log(`kept ${old.length} old QR codes, ${atCancelled} of them for the centre that will cancel`);
+  assert.ok(atCancelled > 0 && atCancelled < old.length, 'sample has no candidate to move or to keep: use more applicants');
+
+  const notified = async () => call<{ candidates: number; reached: number }>(`${NOTIFY}/report?prefix=a`);
+  const vendorBefore = await call<{ sms: number; whatsapp: number; sentTwice: number }>(`${VENDORS}/stats?prefix=a`);
+  const notifiedBefore = await notified();
+
+  const cancel = await call<{ runId: string }>(`${ALLOCATION}/centres/c000/cancel`, {});
+  const after = await finish(cancel.runId);
+  assert.equal(after.placed, before.placed);
+  assert.deepEqual([after.overfilled, after.unmetAccessibility, after.unplaced], [0, 0, before.unplaced]);
+  const rel2 = await call<{ releaseNo: number; total: number }>(`${ALLOCATION}/runs/${cancel.runId}/release`, undefined, 'POST');
+  console.log(`centre c000 cancelled: ${rel2.total} candidates moved (release ${rel2.releaseNo})`);
+  assert.ok(rel2.total > 0 && rel2.total < before.placed / 5, 'only the cancelled centre should move');
+  const again = await fetch(`${ALLOCATION}/centres/c000/cancel`, { method: 'POST' });
+  assert.equal(again.status, 200); // asking twice changes nothing
+
+  // The reissued cards overtake the bulk run.
+  await until('reissued cards', async () => (await progressOf(rel2.releaseNo)).ready === rel2.total || false, 120 + rel2.total / 10);
+  const bulk = await progressOf(rel1.releaseNo);
+  console.log('bulk run when the reissued cards were all ready:', bulk);
+  assert.ok(bulk.ready < bulk.total, 'the reissued cards waited for the bulk run: use more applicants');
+
+  const moved = (await call<{ cards: { applicantId: string; centreId: string; status: string }[] }>(
+    `${ADMIT}/releases/${rel2.releaseNo}/cards?limit=5000`)).cards;
+  assert.equal(moved.length, rel2.total);
+  assert.ok(moved.every((c) => c.centreId !== 'c000' && c.status === 'READY'));
+  const movedIds = new Set(moved.map((c) => c.applicantId));
+  for (const c of old) {
+    const qr = await checkQr(c.verify);
+    if (c.centreId === 'c000') {
+      assert.ok(movedIds.has(c.applicantId));
+      assert.equal(qr.valid, false, `old card of ${c.applicantId} still valid`);
+    } else {
+      assert.ok(!movedIds.has(c.applicantId), `${c.applicantId} was moved without reason`);
+      assert.deepEqual([qr.valid, qr.centreId, qr.shift], [true, c.centreId, c.shift]);
+    }
+  }
+  for (const c of moved.slice(0, 20)) {
+    const card = await cardOf(c.applicantId);
+    assert.ok(card.download);
+    assert.equal((await checkQr(card.verify)).valid, true);
+  }
+  console.log('old cards of moved candidates are invalid; everyone else kept a valid card; new cards are valid');
+
+  await until('everyone told', async () => (await notified()).reached - notifiedBefore.reached === rel2.total || false, 120 + rel2.total / 40);
+  const notifiedNow = await notified();
+  const vendor = await call<{ sms: number; whatsapp: number; sentTwice: number }>(`${VENDORS}/stats?prefix=a`);
+  assert.equal(notifiedNow.candidates - notifiedBefore.candidates, rel2.total);
+  assert.equal(vendor.sms - vendorBefore.sms, rel2.total);
+  assert.equal(vendor.whatsapp - vendorBefore.whatsapp, 0);
+  assert.equal(vendor.sentTwice, vendorBefore.sentTwice);
+  console.log(`PASS: ${rel2.total} moved, nobody else disturbed, old cards invalid, each told once by SMS`);
+}
+
+
 const seed = opt('seed', 42);
 if (which === '1') await scenario1(seed);
 else if (which === '2') await scenario2(seed, opt('applicants', 20_000));
+else if (which === '3') await scenario3(seed, opt('applicants', 27_000));
 else if (which === '4') await scenario4(seed, opt('applicants', 1_000));
 else if (which === '7') await scenario7(seed, opt('sheets', 30));
 else if (which === '10') await scenario10(seed, opt('sheets', 60));
 else if (which === '12') await scenario12(seed, opt('sheets', 60));
 else if (which === '13') await scenario13(seed, opt('candidates', 1_000));
-else throw new Error('usage: scenario.ts <1|2|4|7|10|12|13> [--seed N] [--applicants N] [--sheets N] [--candidates N]');
+else throw new Error('usage: scenario.ts <1|2|3|4|7|10|12|13> [--seed N] [--applicants N] [--sheets N] [--candidates N]');

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { tx } from '../shared/db.js';
-import { allocate, type Applicant, type Centre } from '../domain/allocation.js';
+import { allocate, reallocate, type Applicant, type Assignment, type Centre } from '../domain/allocation.js';
 
 const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const CHUNK = 10_000;
@@ -52,16 +52,22 @@ export async function requestRun(pool: pg.Pool) {
  */
 export async function executeRun(pool: pg.Pool, runId: string) {
   return tx(pool, async (c) => {
-    const run = await c.query('SELECT status FROM runs WHERE id = $1 FOR UPDATE', [runId]);
+    const run = await c.query('SELECT status, base_run_id FROM runs WHERE id = $1 FOR UPDATE', [runId]);
     if (!run.rows[0]) throw new Error(`unknown run ${runId}`);
     if (run.rows[0].status === 'DONE') return false;
 
     const centres = (await c.query(
-      'SELECT id, district, seats, ground_seats AS "groundSeats" FROM centres ORDER BY id')).rows as Centre[];
+      `SELECT id, district, seats, ground_seats AS "groundSeats" FROM centres
+       WHERE NOT cancelled ORDER BY id`)).rows as Centre[];
     const applicants = (await c.query(
       `SELECT id, applied_at::float8 AS "appliedAt", preferences, needs_ground_floor AS "needsGroundFloor"
        FROM applicants ORDER BY id`)).rows as Applicant[];
-    const result = allocate(centres, applicants);
+    const baseRunId = run.rows[0].base_run_id as string | null;
+    const previous = baseRunId ? (await c.query(
+      `SELECT applicant_id AS "applicantId", centre_id AS "centreId", shift, ground_floor AS "groundFloor",
+              preference_rank AS "preferenceRank" FROM assignments WHERE run_id = $1`, [baseRunId])).rows as Assignment[] : [];
+    // Without a base this is a full run. With one, only people whose centre was cancelled move.
+    const result = baseRunId ? reallocate(centres, applicants, previous) : allocate(centres, applicants);
 
     for (let i = 0; i < result.assignments.length; i += CHUNK) {
       await c.query(
@@ -85,26 +91,78 @@ export async function executeRun(pool: pg.Pool, runId: string) {
 }
 
 /**
+ * Seats to announce for a run: all of them, or for a re-placement run only the people who moved.
+ * `baseParam` is the SQL placeholder holding the base run's id.
+ */
+const toPublish = (baseParam: string | null) => baseParam
+  ? `SELECT a.applicant_id, a.centre_id, a.shift, b.centre_id AS from_centre FROM assignments a
+     LEFT JOIN assignments b ON b.run_id = ${baseParam}::uuid AND b.applicant_id = a.applicant_id
+     WHERE a.run_id = $1::uuid AND (b.applicant_id IS NULL OR b.centre_id <> a.centre_id OR b.shift <> a.shift)`
+  : `SELECT applicant_id, centre_id, shift, NULL::text AS from_centre FROM assignments WHERE run_id = $1::uuid`;
+
+/**
  * Announces a finished run's seats in batches. A higher release number supersedes lower ones.
  * Releasing the same run again returns the same number and publishes nothing.
+ * A re-placement run announces only the people who moved, as `seats.reissued` (urgent cards)
+ * and `seats.moved` (one notification each); everyone else keeps the card they have.
  */
 export async function release(pool: pg.Pool, runId: string, batchSize = 500) {
   return tx(pool, async (c) => {
     const run = (await c.query(
-      'SELECT status, placed, release_no FROM runs WHERE id = $1 FOR UPDATE', [runId])).rows[0];
+      'SELECT status, placed, release_no, base_run_id FROM runs WHERE id = $1 FOR UPDATE', [runId])).rows[0];
     if (!run || run.status !== 'DONE') return null;
-    if (run.release_no !== null) return { releaseNo: run.release_no as number, total: run.placed as number };
+    const base = run.base_run_id as string | null;
+    const total = base
+      ? (await c.query(`SELECT count(*)::int AS n FROM (${toPublish('$2')}) x`, [runId, base])).rows[0].n as number
+      : run.placed as number;
+    if (run.release_no !== null) return { releaseNo: run.release_no as number, total };
     const releaseNo = (await c.query(`SELECT nextval('release_numbers')::int AS n`)).rows[0].n as number;
     await c.query('UPDATE runs SET release_no = $2 WHERE id = $1', [runId, releaseNo]);
+    const batched = `SELECT *, (row_number() OVER (ORDER BY applicant_id) - 1) / $4::int AS batch
+                     FROM (${toPublish(base ? '$5' : null)}) p`;
+    const params = base ? [runId, releaseNo, total, batchSize, base] : [runId, releaseNo, total, batchSize];
     await c.query(
       `INSERT INTO outbox (type, correlation_id, payload)
-       SELECT 'seats.released', $1::text, jsonb_build_object('releaseNo', $2::int, 'total', $3::int,
+       SELECT '${base ? 'seats.reissued' : 'seats.released'}', $1::text,
+         jsonb_build_object('releaseNo', $2::int, 'total', $3::int,
          'seats', jsonb_agg(jsonb_build_object('applicantId', applicant_id, 'centreId', centre_id,
                   'shift', shift) ORDER BY applicant_id))
-       FROM (SELECT *, (row_number() OVER (ORDER BY applicant_id) - 1) / $4::int AS batch
-             FROM assignments WHERE run_id = $1::uuid) a
-       GROUP BY batch`, [runId, releaseNo, run.placed, batchSize]);
-    return { releaseNo, total: run.placed as number };
+       FROM (${batched}) a GROUP BY batch`, params);
+    if (base) await c.query(
+      `INSERT INTO outbox (type, correlation_id, payload)
+       SELECT 'seats.moved', $1::text, jsonb_build_object('releaseNo', $2::int, 'total', $3::int,
+         'moves', jsonb_agg(jsonb_build_object('applicantId', applicant_id, 'fromCentreId', from_centre,
+                  'centreId', centre_id, 'shift', shift) ORDER BY applicant_id))
+       FROM (${batched}) a GROUP BY batch`, params);
+    return { releaseNo, total };
+  });
+}
+
+/**
+ * A centre cancels. In one transaction: the centre is marked cancelled and a re-placement run
+ * is requested, based on the newest released run. Asking again for the same centre does nothing.
+ * Refuses (returns 'BUSY') while an earlier re-placement run is not yet released, so that two
+ * cancellations never race, and null if there is nothing released to start from.
+ */
+export async function cancelCentre(pool: pg.Pool, centreId: string): Promise<
+  { runId: string } | { already: true } | 'UNKNOWN' | 'BUSY' | null> {
+  return tx(pool, async (c) => {
+    await c.query(`SELECT pg_advisory_xact_lock(hashtext('cancel-centre'))`);
+    const centre = (await c.query('SELECT cancelled FROM centres WHERE id = $1 FOR UPDATE', [centreId])).rows[0];
+    if (!centre) return 'UNKNOWN';
+    if (centre.cancelled) return { already: true };
+    const open = await c.query('SELECT 1 FROM runs WHERE base_run_id IS NOT NULL AND release_no IS NULL');
+    if (open.rowCount) return 'BUSY';
+    const base = (await c.query(
+      `SELECT id FROM runs WHERE status = 'DONE' AND release_no IS NOT NULL
+       ORDER BY release_no DESC LIMIT 1`)).rows[0];
+    if (!base) return null;
+    await c.query('UPDATE centres SET cancelled = true WHERE id = $1', [centreId]);
+    const runId = randomUUID();
+    await c.query('INSERT INTO runs (id, base_run_id) VALUES ($1, $2)', [runId, base.id]);
+    await c.query('INSERT INTO outbox (type, correlation_id, payload) VALUES ($1,$2,$3)',
+      ['allocation.requested', runId, JSON.stringify({ runId })]);
+    return { runId };
   });
 }
 

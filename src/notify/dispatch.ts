@@ -14,6 +14,19 @@ const COLUMNS = 'revision, shift, roll_no AS "rollNo", channel';
 const MATCH = 'revision = $1 AND shift = $2 AND roll_no = $3 AND channel = $4';
 const key = (m: Msg) => [m.revision, m.shift, m.rollNo, m.channel];
 
+/** A change of centre uses revision -releaseNo, so it never collides with a result revision. */
+export type Moved = { releaseNo: number; moves: { applicantId: string; shift: number }[] };
+
+/** One message per moved candidate and release, sent at once. Safe to repeat. */
+export async function queueMoves(pool: pg.Pool, p: Moved) {
+  await queueResults(pool, { revision: -p.releaseNo, publishAt: new Date().toISOString(),
+    rows: p.moves.map((m) => ({ shift: m.shift, rollNo: m.applicantId })) });
+}
+
+const wording = (revision: number) => revision < 0
+  ? `Your exam centre has changed. Download your new ParikshaHub admit card (release ${-revision}); the old one is no longer valid.`
+  : `Your ParikshaHub result (revision ${revision}) is published.`;
+
 /** Safe to repeat. Nothing is due before the announced time. */
 export async function queueResults(pool: pg.Pool, p: Published) {
   await pool.query(
@@ -46,7 +59,7 @@ export async function sendDue(pool: pg.Pool, vendor: Vendor, channel: Channel, l
   let rejected = 0;
   await Promise.all((rows as Msg[]).map(async (m) => {
     const outcome = await vendor.send(channel, idOf(m), m.rollNo,
-      `Your ParikshaHub result (revision ${m.revision}) is published.`).catch(() => 'unknown' as const);
+      wording(m.revision)).catch(() => 'unknown' as const);
     if (outcome !== 'rejected') return;
     rejected++; // back-pressure: the vendor refused it, so it waits and is sent later
     await pool.query(

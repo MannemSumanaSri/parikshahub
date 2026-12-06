@@ -21,6 +21,9 @@ All events are version 1. Consumers do not yet branch on the version (scenario 1
 | allocation.requested | Allocation | `{runId}` | allocation.run (allocation-worker) |
 | allocation.completed | Allocation worker | `{runId, unplaced}` | none |
 | seats.released | Allocation | `{releaseNo, total, seats:[{applicantId, centreId, shift}]}`, up to 500 seats | cards.generate (card-worker) |
+| seats.reissued | Allocation, after a centre cancels | same shape; only the people who moved | cards.urgent (card-worker, always taken before cards.generate) |
+| seats.moved | Allocation, with seats.reissued | `{releaseNo, total, moves:[{applicantId, fromCentreId, centreId, shift}]}`, up to 500 | notify.moves (notify-worker) |
+| card.regenerate | Admit, when a candidate changes their photo | `{releaseNo, applicantId, version}` | cards.urgent (card-worker) |
 | fee.paid | Payment | `{orderId, applicationId}` | none |
 | fee.duplicate | Payment | `{orderId, applicationId}` | none; a refund worker is not built |
 | sheet.received | Scoring | `{shift, rollNo}` | sheets.read (sheet-worker, prefetch 10) |
@@ -32,11 +35,23 @@ All events are version 1. Consumers do not yet branch on the version (scenario 1
 
 Events with no queue are not kept by the broker. They remain in the producer's outbox table.
 
+## Urgent work
+A card worker takes a message from `cards.urgent` whenever it has one, and from `cards.generate` only when
+the urgent queue is empty. A reissued card therefore waits for the batch in progress (up to 500 cards),
+never for the bulk backlog. In scenario 3 the reissued cards were all ready while the bulk run was at 507 of 27,000.
+
+## Card validity
+A card is valid while no newer card (higher release, or same release and higher photo version) exists for
+the same applicant. The QR token names the release, applicant and photo version. A card is invalid as soon as the
+replacement is recorded, even before it is ready. If a centre cancels and there is no room elsewhere,
+that candidate stays unplaced and their old card is not withdrawn (a known gap).
+
 ## Why repeats and reordering are safe
 | Queue | Mechanism |
 |---|---|
 | allocation.run | Run row is locked; a finished run is skipped |
-| cards.generate | Unique card per release and applicant; READY cards skipped; fixed file name |
+| cards.generate, cards.urgent | Unique card per release, applicant and photo version; READY cards skipped; fixed file name |
+| notify.moves | Unique message per release, candidate and channel; a change of centre is stored as revision minus the release number, so it never collides with a result revision |
 | sheets.read | Only a sheet in RECEIVED state is processed |
 | keys.score | Unique score per sheet and key version |
 | normalise.run | Run row is locked; only REQUESTED runs execute |

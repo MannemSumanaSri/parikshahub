@@ -1,7 +1,7 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPool } from '../src/shared/db.js';
-import { queueResults, sendDue, confirm, report, reserveSlot, type Vendor, type Channel } from '../src/notify/dispatch.js';
+import { queueResults, queueMoves, sendDue, confirm, report, reserveSlot, type Vendor, type Channel } from '../src/notify/dispatch.js';
 
 const url = process.env.NOTIFY_TEST_URL;
 if (!url) throw new Error('NOTIFY_TEST_URL is required (a disposable database)');
@@ -80,4 +80,19 @@ test('a late receipt still counts, and all copies share the sending rate', async
   assert.equal((await report(pool, 'c')).reached, 1);
   const waits = await Promise.all([1, 2, 3].map(() => reserveSlot(pool, 'sms')));
   assert.ok(Math.max(...waits) > 1.5);
+});
+
+test('scenario 3: a moved candidate is told once, however often the event arrives', async () => {
+  const f = fake();
+  const moves = Array.from({ length: 5 }, (_, i) => ({ applicantId: `m${i}`, shift: 2 }));
+  await Promise.all([queueMoves(pool, { releaseNo: 4, moves }), queueMoves(pool, { releaseNo: 4, moves })]);
+  await queueMoves(pool, { releaseNo: 4, moves });
+  await drain(f.vendor, 'sms');
+  await drain(f.vendor, 'sms');
+  assert.equal(f.sent.length, 5);
+  assert.deepEqual(f.sent.slice().sort(), moves.map((m) => `-4:2:${m.applicantId}:sms`).sort());
+  // A result revision for the same person is a different message.
+  await queueResults(pool, { revision: 1, publishAt: new Date().toISOString(), rows: [{ shift: 2, rollNo: 'm0' }] });
+  await drain(f.vendor, 'sms');
+  assert.equal(f.sent.length, 6);
 });

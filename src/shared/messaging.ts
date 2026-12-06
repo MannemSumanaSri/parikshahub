@@ -4,9 +4,12 @@ import { tx } from './db.js';
 
 export const EXCHANGE = 'events';
 /** Every publisher declares every queue, so nothing is dropped before a worker first starts. */
-export const QUEUES: Record<string, string> = {
+export const QUEUES: Record<string, string | string[]> = {
   'allocation.run': 'allocation.requested',
   'cards.generate': 'seats.released',
+  // Urgent work: a reissued card (centre moved, photo changed). Workers look here first.
+  'cards.urgent': ['seats.reissued', 'card.regenerate'],
+  'notify.moves': 'seats.moved',
   'sheets.read': 'sheet.received',
   'keys.score': 'key.published',
   'normalise.run': 'normalisation.requested',
@@ -49,7 +52,27 @@ export async function connectBroker(url: string) {
   for (const [queue, key] of Object.entries(QUEUES)) {
     await ch.assertQueue(`${queue}.dead`, { durable: true });
     await ch.assertQueue(queue, { durable: true });
-    await ch.bindQueue(queue, EXCHANGE, key);
+    for (const k of [key].flat()) await ch.bindQueue(queue, EXCHANGE, k);
+  }
+  /** Runs the handler; a failure is copied to a delayed retry queue, then to the dead queue. */
+  async function handle(queue: string, msg: amqp.ConsumeMessage | amqp.GetMessage, handler: (e: Event) => Promise<void>, maxRetries: number) {
+    try {
+      await handler(JSON.parse(msg.content.toString()) as Event);
+    } catch (err) {
+      const attempt = Number(msg.properties.headers?.attempt ?? 0) + 1;
+      console.error(JSON.stringify({ queue, attempt, id: msg.properties.messageId, error: String(err) }));
+      let target = `${queue}.dead`;
+      if (attempt <= maxRetries) {
+        const delay = 1000 * 2 ** (attempt - 1);
+        target = `${queue}.retry.${delay}`;
+        await ch.assertQueue(target, {
+          durable: true, messageTtl: delay, deadLetterExchange: '', deadLetterRoutingKey: queue });
+      }
+      ch.sendToQueue(target, msg.content, {
+        persistent: true, messageId: msg.properties.messageId, headers: { attempt } });
+      await ch.waitForConfirms();
+    }
+    ch.ack(msg); // only after success, or after the copy is safely queued
   }
   return {
     conn, ch,
@@ -62,25 +85,26 @@ export async function connectBroker(url: string) {
       if (!QUEUES[queue]) throw new Error(`undeclared queue ${queue}`);
       await ch.prefetch(prefetch);
       await ch.consume(queue, async (msg) => {
-        if (!msg) return;
-        try {
-          await handler(JSON.parse(msg.content.toString()) as Event);
-        } catch (err) {
-          const attempt = Number(msg.properties.headers?.attempt ?? 0) + 1;
-          console.error(JSON.stringify({ queue, attempt, id: msg.properties.messageId, error: String(err) }));
-          let target = `${queue}.dead`;
-          if (attempt <= maxRetries) {
-            const delay = 1000 * 2 ** (attempt - 1);
-            target = `${queue}.retry.${delay}`;
-            await ch.assertQueue(target, {
-              durable: true, messageTtl: delay, deadLetterExchange: '', deadLetterRoutingKey: queue });
-          }
-          ch.sendToQueue(target, msg.content, {
-            persistent: true, messageId: msg.properties.messageId, headers: { attempt } });
-          await ch.waitForConfirms();
-        }
-        ch.ack(msg); // only after success, or after the copy is safely queued
+        if (msg) await handle(queue, msg, handler, maxRetries);
       });
+    },
+    /**
+     * Takes work from the first queue that has any, so an urgent queue is always served before
+     * a bulk one. Waits only for the message in progress, never for the bulk backlog.
+     */
+    async consumeInOrder(queues: string[], handler: (e: Event) => Promise<void>, maxRetries = 5): Promise<never> {
+      for (const q of queues) if (!QUEUES[q]) throw new Error(`undeclared queue ${q}`);
+      for (;;) {
+        let worked = false;
+        for (const q of queues) {
+          const msg = await ch.get(q);
+          if (!msg) continue;
+          await handle(q, msg, handler, maxRetries);
+          worked = true;
+          break; // look at the most urgent queue again
+        }
+        if (!worked) await new Promise((r) => setTimeout(r, 200));
+      }
     },
   };
 }

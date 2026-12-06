@@ -1,7 +1,7 @@
 import express from 'express';
 import { createPool } from '../shared/db.js';
 import { connectBroker, relayOnce } from '../shared/messaging.js';
-import { requestRun, report, seedDemo, release } from './run.js';
+import { requestRun, report, seedDemo, release, cancelCentre } from './run.js';
 import { guard } from '../shared/auth.js';
 
 const pool = createPool();
@@ -32,6 +32,14 @@ app.post('/runs/:id/release', async (req, res) => {
   if (!/^[0-9a-f-]{36}$/.test(req.params.id)) return res.sendStatus(404);
   const r = await release(pool, req.params.id);
   if (!r) return res.status(409).json({ error: 'run is not finished' });
+  res.status(202).json(r);
+});
+app.post('/centres/:id/cancel', async (req, res) => {
+  const r = await cancelCentre(pool, req.params.id);
+  if (r === 'UNKNOWN') return res.status(404).json({ error: 'unknown centre' });
+  if (r === 'BUSY') return res.status(409).json({ error: 'release the earlier re-placement run first' });
+  if (r === null) return res.status(409).json({ error: 'no released run to start from' });
+  if ('already' in r) return res.status(200).json({ cancelled: true });
   res.status(202).json(r);
 });
 app.listen(3001);

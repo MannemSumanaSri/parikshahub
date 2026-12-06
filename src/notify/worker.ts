@@ -1,6 +1,6 @@
 import { createPool } from '../shared/db.js';
 import { connectBroker } from '../shared/messaging.js';
-import { confirm, queueResults, reserveSlot, sendDue, type Channel, type Published } from './dispatch.js';
+import { confirm, queueMoves, queueResults, reserveSlot, sendDue, type Channel, type Moved, type Published } from './dispatch.js';
 import { httpVendor } from './vendor-http.js';
 
 const pool = createPool();
@@ -8,6 +8,7 @@ const vendor = httpVendor(process.env.VENDOR_URL!);
 const broker = await connectBroker(process.env.AMQP_URL!);
 broker.conn.on('close', () => process.exit(1));
 await broker.consume('notify.results', async (e) => queueResults(pool, e.payload as Published));
+await broker.consume('notify.moves', async (e) => queueMoves(pool, e.payload as Moved));
 
 const sleep = (s: number) => new Promise((r) => setTimeout(r, s * 1000));
 const perSecond: Record<Channel, number> = { sms: Number(process.env.SMS_PER_SECOND ?? 90), whatsapp: 50 };

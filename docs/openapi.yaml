@@ -346,7 +346,7 @@ paths:
     get:
       tags:
       - Admit cards
-      summary: Where is my card
+      summary: Where is my card. Shows the newest card (a pending photo change shows PENDING)
       servers:
       - url: http://localhost:3002
       x-roles: staff, owning candidate
@@ -1262,3 +1262,210 @@ paths:
         required: true
         schema:
           type: string
+  /centres/{id}/cancel:
+    post:
+      tags:
+      - Allocation
+      summary: Cancel a centre. Starts a re-placement run that moves only the people seated there
+      servers:
+      - url: http://localhost:3001
+      x-roles: staff
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '202':
+          description: Run started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runId:
+                    type: string
+                required:
+                - runId
+        '200':
+          description: Already cancelled; nothing changes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cancelled:
+                    type: boolean
+                required:
+                - cancelled
+        '404':
+          description: Unknown centre
+        '409':
+          description: An earlier re-placement run is not released yet, or no run has been released
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+  /applicants/{id}/photo:
+    put:
+      tags:
+      - Admit cards
+      summary: Replace the candidate's photo (PNG or JPEG, up to 200 KB). Only their card is made again,
+        ahead of the bulk run; the old card becomes invalid
+      servers:
+      - url: http://localhost:3002
+      x-roles: staff, owning candidate
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version:
+                    type: integer
+                  regenerating:
+                    type: boolean
+                required:
+                - version
+                - regenerating
+        '400':
+          description: Not a PNG or JPEG
+        '409':
+          description: Another change was in progress; send again
+        '413':
+          description: Larger than 200 KB
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+  /applicants/{id}/cards:
+    get:
+      tags:
+      - Admit cards
+      summary: Every card ever made for the applicant, and which one is current (helpdesk)
+      servers:
+      - url: http://localhost:3002
+      x-roles: staff
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Cards
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cards:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        releaseNo:
+                          type: integer
+                        version:
+                          type: integer
+                        centreId:
+                          type: string
+                        shift:
+                          type: integer
+                        status:
+                          type: string
+                          enum:
+                          - PENDING
+                          - READY
+                        current:
+                          type: boolean
+                      required:
+                      - releaseNo
+                      - version
+                      - centreId
+                      - shift
+                      - status
+                      - current
+                required:
+                - cards
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+  /releases/{no}/cards:
+    get:
+      tags:
+      - Admit cards
+      summary: A sample of one release's cards, ordered by applicant id
+      servers:
+      - url: http://localhost:3002
+      x-roles: staff
+      parameters:
+      - name: 'no'
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 100
+          maximum: 5000
+      responses:
+        '200':
+          description: Cards
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cards:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        applicantId:
+                          type: string
+                        centreId:
+                          type: string
+                        shift:
+                          type: integer
+                        status:
+                          type: string
+                        version:
+                          type: integer
+                      required:
+                      - applicantId
+                      - centreId
+                      - shift
+                      - status
+                      - version
+                required:
+                - cards
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner

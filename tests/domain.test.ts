@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
-import { allocate, type Centre, type Applicant } from '../src/domain/allocation.js';
+import { allocate, reallocate, type Centre, type Applicant } from '../src/domain/allocation.js';
 import { score, stats, normalise, rank, explain, type KeyItem } from '../src/domain/scoring.js';
 
 const D = ['d1', 'd2', 'd3', 'd4'];
@@ -32,6 +32,34 @@ test('allocation invariants hold for random inputs', () => {
     const capacity = cs.reduce((n, c) => n + c.groundSeats * 3, 0);
     const unplacedNeed = r.unplaced.filter((id) => need.has(id)).length;
     assert.equal(unplacedNeed, Math.max(0, need.size - capacity));
+  }), { numRuns: 300 });
+});
+
+test('a cancelled centre moves only its own people, within capacity, repeatably', () => {
+  fc.assert(fc.property(centres, applicants, fc.nat(), (cs, as: Applicant[], pick) => {
+    fc.pre(cs.length > 1);
+    const before = allocate(cs, as);
+    const gone = cs[pick % cs.length]!;
+    const rest = cs.filter((c) => c.id !== gone.id);
+    const r = reallocate(rest, as, before.assignments);
+    assert.deepEqual(reallocate([...rest].reverse(), [...as].reverse(), [...before.assignments].reverse()), r);
+    const was = new Map(before.assignments.map((a) => [a.applicantId, a]));
+    for (const a of r.assignments) {
+      assert.notEqual(a.centreId, gone.id);
+      const old = was.get(a.applicantId)!;
+      if (old.centreId !== gone.id) assert.deepEqual(a, old); // nobody else is disturbed
+    }
+    // Everyone is accounted for exactly once.
+    const ids = [...r.assignments.map((a) => a.applicantId), ...r.unplaced, ...before.unplaced];
+    assert.equal(new Set(ids).size, as.length);
+    assert.equal(ids.length, as.length);
+    for (const c of rest) for (const shift of [1, 2, 3]) {
+      const here = r.assignments.filter((a) => a.centreId === c.id && a.shift === shift);
+      assert.ok(here.length <= c.seats);
+      assert.ok(here.filter((a) => a.groundFloor).length <= c.groundSeats);
+    }
+    const need = new Set(as.filter((a) => a.needsGroundFloor).map((a) => a.id));
+    for (const a of r.assignments) if (need.has(a.applicantId)) assert.ok(a.groundFloor);
   }), { numRuns: 300 });
 });
 
