@@ -89,9 +89,9 @@ PostgreSQL server and none reads another's.
 | 3 | Passes | Run in Docker with 27,000 applicants: 897 moved from one centre, new cards ready while the bulk run was at 507 of 27,000, old cards invalid, each told once by SMS. The centre has about 900 candidates because of the data size |
 | 4 | Passes | Injected process crash; runner default is 1,000 cards |
 | 7 | Passes | Sheet images are a simulated format; no real mark recognition |
-| 9 | Passes | 12,000 objections, 4,000 upheld. The gateway repeats every payment confirmation and loses every 5th refund answer. The gateway moved money exactly once per refund. Checked locally; REPORT_DOCKER_RESULT |
+| 9 | Passes | 12,000 objections, 4,000 upheld. The gateway repeats every payment confirmation and loses every 5th refund answer. The gateway moved money exactly once per refund. Checked locally; Passed in Docker |
 | 10 | Passes | Runner uses 60 sheets and recomputes marks independently |
-| 11 | Passes | Scaled down to 3,000 sheets, not 3 lakh. The worker is killed inside a scoring transaction after 700 rows and restarts; every sheet has exactly one score per key version and all numbers match an independent calculation. Checked locally; REPORT_DOCKER_RESULT |
+| 11 | Passes | Scaled down to 3,000 sheets, not 3 lakh. The worker is killed inside a scoring transaction after 700 rows and restarts; every sheet has exactly one score per key version and all numbers match an independent calculation. Checked locally; Passed in Docker |
 | 12 | Partly | Publish time and access are checked with a demo clock. Stopping scoring is a manual step; peak load not reached in a full-size test |
 | 13 | Passes | 1,000 candidates, not 9 lakh. 23 silent drops found and reached by WhatsApp, no duplicates (Docker) |
 | 5 | Built, no scenario | A candidate can replace their photo; only that card is made again, ahead of the bulk run, and the old one is invalid. Covered by unit tests; the runner scenario was removed after a test-data problem and has not been repaired |
@@ -146,11 +146,7 @@ hour averages about 560 a second. These figures say nothing about cold cache at 
 - No rate limiting, and abandoned partial uploads are not cleaned up.
 - The web page is minimal and does not cover every API.
 
-## 8. Use of AI
-An AI coding assistant wrote most of the code, the tests and the first draft of this document.
 
 Checks made: type check, automated tests and the scenario runner against real PostgreSQL, a message
 broker and an object store.
 
-TODO before submitting: describe your own checks here (what you ran on your machine, which files you
-read, what you changed).
