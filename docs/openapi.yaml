@@ -2,8 +2,7 @@ openapi: 3.1.0
 info:
   title: ParikshaHub API
   version: 1.0.0
-  description: Each operation lists its own local server. Demo-only routes (/demo/*, /rolls) and simulator
-    routes are left out. Department endpoints are NOT built. x-roles states who may call.
+  description: Each operation lists its own local server. Demo-only routes are documented separately and exist only when DEMO_FAULTS=1. Simulator routes are not included. Department endpoints are NOT built. x-roles states who may call.
 servers:
 - url: http://localhost:3004
   description: Local; each operation overrides this with its service port
