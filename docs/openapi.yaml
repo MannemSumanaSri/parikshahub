@@ -1,0 +1,1264 @@
+openapi: 3.1.0
+info:
+  title: ParikshaHub API
+  version: 1.0.0
+  description: Each operation lists its own local server. Demo-only routes (/demo/*, /rolls) and simulator
+    routes are left out. Department endpoints are NOT built. x-roles states who may call.
+servers:
+- url: http://localhost:3004
+  description: Local; each operation overrides this with its service port
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+security:
+- bearer: []
+paths:
+  /login:
+    post:
+      tags:
+      - Auth
+      summary: Get a bearer token (demo accounts)
+      servers:
+      - url: http://localhost:3004
+      x-roles: public
+      responses:
+        '200':
+          description: Token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  role:
+                    type: string
+                    enum:
+                    - staff
+                    - hub
+                    - candidate
+                  token:
+                    type: string
+                required:
+                - role
+                - token
+        '401':
+          description: Wrong user or password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+              required:
+              - username
+              - password
+  /applications/{id}/pay:
+    post:
+      tags:
+      - Payment
+      summary: Start or retry the fee payment
+      servers:
+      - url: http://localhost:3000
+      x-roles: staff, owning candidate
+      responses:
+        '200':
+          description: Already paid
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  orderId:
+                    type: string
+                  status:
+                    type: string
+                    enum:
+                    - PENDING
+                    - PAID
+                required:
+                - orderId
+                - status
+        '202':
+          description: Pending; a gateway timeout also lands here
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  orderId:
+                    type: string
+                  status:
+                    type: string
+                    enum:
+                    - PENDING
+                    - PAID
+                required:
+                - orderId
+                - status
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /applications/{id}/payments:
+    get:
+      tags:
+      - Payment
+      summary: Payment state
+      servers:
+      - url: http://localhost:3000
+      x-roles: staff, owning candidate
+      responses:
+        '200':
+          description: Orders
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  payments:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        orderId:
+                          type: string
+                        status:
+                          type: string
+                          enum:
+                          - PENDING
+                          - PAID
+                          - DUPLICATE
+                      required:
+                      - orderId
+                      - status
+                  paidEvents:
+                    type: integer
+                required:
+                - payments
+                - paidEvents
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /callbacks/gateway:
+    post:
+      tags:
+      - Payment
+      summary: Gateway callback. x-signature is the hex HMAC-SHA256 of the raw body with the shared gateway
+        secret
+      servers:
+      - url: http://localhost:3000
+      x-roles: public
+      responses:
+        '200':
+          description: Recorded or ignored
+        '401':
+          description: Bad signature
+        '404':
+          description: Unknown order
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                orderId:
+                  type: string
+                status:
+                  type: string
+              required:
+              - orderId
+              - status
+      parameters:
+      - name: x-signature
+        in: header
+        required: true
+        schema:
+          type: string
+  /runs:
+    post:
+      tags:
+      - Allocation
+      summary: Request an allocation run
+      servers:
+      - url: http://localhost:3001
+      x-roles: staff
+      responses:
+        '202':
+          description: Queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runId:
+                    type: string
+                required:
+                - runId
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+  /runs/{id}:
+    get:
+      tags:
+      - Allocation
+      summary: Run state and checks
+      servers:
+      - url: http://localhost:3001
+      x-roles: staff
+      responses:
+        '200':
+          description: Run
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - REQUESTED
+                    - DONE
+                  placed:
+                    type: integer
+                  unplaced:
+                    type: integer
+                  inputHash:
+                    type: string
+                  resultHash:
+                    type: string
+                  overfilled:
+                    type: integer
+                  unmetAccessibility:
+                    type: integer
+                required:
+                - status
+        '404':
+          description: Unknown run
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /runs/{id}/release:
+    post:
+      tags:
+      - Allocation
+      summary: Release seats so that cards are generated
+      servers:
+      - url: http://localhost:3001
+      x-roles: staff
+      responses:
+        '202':
+          description: Release
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  releaseNo:
+                    type: integer
+                  total:
+                    type: integer
+                required:
+                - releaseNo
+                - total
+        '404':
+          description: Bad id
+        '409':
+          description: Run not finished
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /releases/{no}/progress:
+    get:
+      tags:
+      - Admit cards
+      summary: Generation progress
+      servers:
+      - url: http://localhost:3002
+      x-roles: staff
+      responses:
+        '200':
+          description: Counts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                  received:
+                    type: integer
+                  ready:
+                    type: integer
+                required:
+                - total
+                - received
+                - ready
+        '404':
+          description: Unknown release
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: 'no'
+        in: path
+        required: true
+        schema:
+          type: string
+  /applicants/{id}/card:
+    get:
+      tags:
+      - Admit cards
+      summary: Where is my card
+      servers:
+      - url: http://localhost:3002
+      x-roles: staff, owning candidate
+      responses:
+        '200':
+          description: Status and links
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - PENDING
+                    - READY
+                  download:
+                    type:
+                    - string
+                    - 'null'
+                  verify:
+                    type: string
+                required:
+                - status
+                - download
+                - verify
+        '404':
+          description: No card
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /cards/{token}:
+    get:
+      tags:
+      - Admit cards
+      summary: Download the PDF
+      servers:
+      - url: http://localhost:3002
+      x-roles: staff, owning candidate
+      responses:
+        '200':
+          description: PDF
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Bad token or not ready
+        '410':
+          description: Replaced by a newer release
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+  /verify/{token}:
+    get:
+      tags:
+      - Admit cards
+      summary: QR check; no personal details
+      servers:
+      - url: http://localhost:3002
+      x-roles: public
+      responses:
+        '200':
+          description: Validity
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid:
+                    type: boolean
+                  centreId:
+                    type: string
+                  shift:
+                    type: integer
+                required:
+                - valid
+        '404':
+          description: Unknown
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid:
+                    type: boolean
+                required:
+                - valid
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+      security: []
+  /uploads:
+    post:
+      tags:
+      - Sheets
+      summary: Start or resume a sheet upload
+      servers:
+      - url: http://localhost:3003
+      x-roles: staff, hub
+      responses:
+        '200':
+          description: STORED if already held, otherwise chunks received
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - STORED
+                    - UPLOADING
+                  uploadId:
+                    type: string
+                  chunkSize:
+                    type: integer
+                  received:
+                    type: array
+                    items:
+                      type: integer
+                required:
+                - status
+        '400':
+          description: Bad description
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                shift:
+                  type: integer
+                  enum:
+                  - 1
+                  - 2
+                  - 3
+                rollNo:
+                  type: string
+                sha256:
+                  type: string
+                size:
+                  type: integer
+                  maximum: 2000000
+              required:
+              - shift
+              - rollNo
+              - sha256
+              - size
+  /uploads/{id}/chunks/{n}:
+    put:
+      tags:
+      - Sheets
+      summary: Send chunk n (65536 bytes, last may be shorter)
+      servers:
+      - url: http://localhost:3003
+      x-roles: staff, hub
+      responses:
+        '204':
+          description: Held
+        '400':
+          description: Wrong upload, number or length
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: n
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+  /uploads/{id}/complete:
+    post:
+      tags:
+      - Sheets
+      summary: Finish an upload
+      servers:
+      - url: http://localhost:3003
+      x-roles: staff, hub
+      responses:
+        '201':
+          description: Stored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - STORED
+                    - DUPLICATE
+                    - CONFLICT
+                    - INCOMPLETE
+                    - BAD_CHECKSUM
+                    - UNKNOWN
+                required:
+                - status
+        '200':
+          description: Duplicate
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - STORED
+                    - DUPLICATE
+                    - CONFLICT
+                    - INCOMPLETE
+                    - BAD_CHECKSUM
+                    - UNKNOWN
+                required:
+                - status
+        '409':
+          description: Conflict or incomplete
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - STORED
+                    - DUPLICATE
+                    - CONFLICT
+                    - INCOMPLETE
+                    - BAD_CHECKSUM
+                    - UNKNOWN
+                required:
+                - status
+        '422':
+          description: Checksum wrong; resend
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - STORED
+                    - DUPLICATE
+                    - CONFLICT
+                    - INCOMPLETE
+                    - BAD_CHECKSUM
+                    - UNKNOWN
+                required:
+                - status
+        '404':
+          description: Unknown upload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - STORED
+                    - DUPLICATE
+                    - CONFLICT
+                    - INCOMPLETE
+                    - BAD_CHECKSUM
+                    - UNKNOWN
+                required:
+                - status
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                hubId:
+                  type: string
+              required:
+              - hubId
+  /keys/{shift}:
+    post:
+      tags:
+      - Scoring
+      summary: Publish a new immutable key version
+      servers:
+      - url: http://localhost:3003
+      x-roles: staff
+      responses:
+        '201':
+          description: Version
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version:
+                    type: integer
+                required:
+                - version
+        '400':
+          description: Invalid key
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: shift
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                items:
+                  type: array
+                  minItems: 150
+                  maxItems: 150
+                  items:
+                    oneOf:
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          enum:
+                          - accept
+                        options:
+                          type: array
+                          minItems: 1
+                          items:
+                            type: string
+                            enum:
+                            - A
+                            - B
+                            - C
+                            - D
+                      required:
+                      - kind
+                      - options
+                    - type: object
+                      properties:
+                        kind:
+                          type: string
+                          enum:
+                          - drop
+                      required:
+                      - kind
+              required:
+              - items
+  /reviews/{shift}/{rollNo}:
+    post:
+      tags:
+      - Scoring
+      summary: Enter answers for an unreadable or corrupt sheet
+      servers:
+      - url: http://localhost:3003
+      x-roles: staff
+      responses:
+        '204':
+          description: Scored
+        '409':
+          description: Not awaiting review, or invalid
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: shift
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: rollNo
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                answers:
+                  type: string
+                  pattern: ^[ABCD-]{150}$
+              required:
+              - answers
+  /summary:
+    get:
+      tags:
+      - Scoring
+      summary: Sheet, score and conflict counts by roll prefix
+      servers:
+      - url: http://localhost:3003
+      x-roles: staff
+      responses:
+        '200':
+          description: Counts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sheets:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        status:
+                          type: string
+                        n:
+                          type: integer
+                      required:
+                      - status
+                      - n
+                  scores:
+                    type: integer
+                  conflicts:
+                    type: integer
+                required:
+                - sheets
+                - scores
+                - conflicts
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: prefix
+        in: query
+        required: true
+        schema:
+          type: string
+  /normalisations:
+    post:
+      tags:
+      - Scoring
+      summary: Request normalisation
+      servers:
+      - url: http://localhost:3003
+      x-roles: staff
+      responses:
+        '202':
+          description: Queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version:
+                    type: integer
+                required:
+                - version
+        '409':
+          description: Blocked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reason:
+                    type: string
+                required:
+                - reason
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+  /normalisations/{version}:
+    get:
+      tags:
+      - Scoring
+      summary: Normalisation state
+      servers:
+      - url: http://localhost:3003
+      x-roles: staff
+      responses:
+        '200':
+          description: Run
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version:
+                    type: integer
+                  status:
+                    type: string
+                    enum:
+                    - REQUESTED
+                    - DONE
+                    - BLOCKED
+                  keyVersions:
+                    type: object
+                  stats:
+                    type:
+                    - object
+                    - 'null'
+                  reason:
+                    type:
+                    - string
+                    - 'null'
+                  candidates:
+                    type: integer
+                required:
+                - version
+                - status
+                - keyVersions
+                - stats
+                - reason
+                - candidates
+        '404':
+          description: Unknown
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: string
+  /publications:
+    post:
+      tags:
+      - Scoring
+      summary: Publish a finished normalisation as a new revision
+      servers:
+      - url: http://localhost:3003
+      x-roles: staff
+      responses:
+        '202':
+          description: Revision
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revision:
+                    type: integer
+                required:
+                - revision
+        '400':
+          description: Missing fields
+        '409':
+          description: Not publishable
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                required:
+                - error
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                normalisationVersion:
+                  type: integer
+                publishAt:
+                  type: string
+                  format: date-time
+                reason:
+                  type: string
+              required:
+              - normalisationVersion
+              - publishAt
+              - reason
+  /candidates/{shift}/{rollNo}/explanation:
+    get:
+      tags:
+      - Scoring
+      summary: Why marks changed between two normalisation versions
+      servers:
+      - url: http://localhost:3003
+      x-roles: staff, owning candidate
+      responses:
+        '200':
+          description: Explanation
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  before:
+                    type: object
+                    properties:
+                      normalisationVersion:
+                        type: integer
+                      keyVersion:
+                        type: integer
+                      raw:
+                        type: number
+                      normalised:
+                        type: number
+                      shift:
+                        type: object
+                        properties:
+                          mean:
+                            type: number
+                          sd:
+                            type: number
+                        required:
+                        - mean
+                        - sd
+                      overall:
+                        type: object
+                        properties:
+                          mean:
+                            type: number
+                          sd:
+                            type: number
+                        required:
+                        - mean
+                        - sd
+                      sheetSha256:
+                        type: string
+                    required:
+                    - normalisationVersion
+                    - keyVersion
+                    - raw
+                    - normalised
+                    - shift
+                    - overall
+                    - sheetSha256
+                  after:
+                    type: object
+                    properties:
+                      normalisationVersion:
+                        type: integer
+                      keyVersion:
+                        type: integer
+                      raw:
+                        type: number
+                      normalised:
+                        type: number
+                      shift:
+                        type: object
+                        properties:
+                          mean:
+                            type: number
+                          sd:
+                            type: number
+                        required:
+                        - mean
+                        - sd
+                      overall:
+                        type: object
+                        properties:
+                          mean:
+                            type: number
+                          sd:
+                            type: number
+                        required:
+                        - mean
+                        - sd
+                      sheetSha256:
+                        type: string
+                    required:
+                    - normalisationVersion
+                    - keyVersion
+                    - raw
+                    - normalised
+                    - shift
+                    - overall
+                    - sheetSha256
+                  questions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        question:
+                          type: integer
+                        yourAnswer:
+                          type:
+                          - string
+                          - 'null'
+                        before:
+                          type: number
+                        after:
+                          type: number
+                      required:
+                      - question
+                      - yourAnswer
+                      - before
+                      - after
+                  reasons:
+                    type: array
+                    items:
+                      type: string
+                required:
+                - before
+                - after
+                - questions
+                - reasons
+        '404':
+          description: No result
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: shift
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: rollNo
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: from
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: to
+        in: query
+        required: true
+        schema:
+          type: string
+  /results/{shift}/{rollNo}:
+    get:
+      tags:
+      - Results
+      summary: Published result with revision history
+      servers:
+      - url: http://localhost:3004
+      x-roles: staff, owning candidate
+      responses:
+        '200':
+          description: Result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  shift:
+                    type: integer
+                  rollNo:
+                    type: string
+                  revision:
+                    type: integer
+                  reason:
+                    type: string
+                  raw:
+                    type: number
+                  normalised:
+                    type: number
+                  history:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        revision:
+                          type: integer
+                        reason:
+                          type: string
+                        raw:
+                          type: number
+                        normalised:
+                          type: number
+                      required:
+                      - revision
+                      - reason
+                      - raw
+                      - normalised
+                required:
+                - shift
+                - rollNo
+                - revision
+                - reason
+                - raw
+                - normalised
+                - history
+        '404':
+          description: Nothing published, or not yet time
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: shift
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: rollNo
+        in: path
+        required: true
+        schema:
+          type: string
+  /report:
+    get:
+      tags:
+      - Notifications
+      summary: Delivery report by roll prefix
+      servers:
+      - url: http://localhost:3005
+      x-roles: staff
+      responses:
+        '200':
+          description: Report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  candidates:
+                    type: integer
+                  reached:
+                    type: integer
+                  counts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        channel:
+                          type: string
+                          enum:
+                          - sms
+                          - whatsapp
+                        status:
+                          type: string
+                          enum:
+                          - PENDING
+                          - SENT
+                          - DELIVERED
+                          - FAILED
+                          - UNREACHED
+                        n:
+                          type: integer
+                      required:
+                      - channel
+                      - status
+                      - n
+                required:
+                - candidates
+                - reached
+                - counts
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+      parameters:
+      - name: prefix
+        in: query
+        required: true
+        schema:
+          type: string
