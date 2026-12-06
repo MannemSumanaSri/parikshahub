@@ -1,9 +1,11 @@
 # Operations
 
 ## Deployed setup
-Not deployed at the time of writing. The platform runs from one `docker-compose.yml` on one host:
-Six PostgreSQL databases on one server (payment, allocation, admit, scoring, results,
-notify), RabbitMQ, Redis, SeaweedFS, six services, their workers and two simulator processes.
+The organisers said no deployment or live link is needed, so this is a **scaled-down local
+setup**, started with `docker compose up --build` on one machine. It runs six PostgreSQL databases
+on one server (payment, allocation, admit, scoring, results, notify), RabbitMQ, Redis, SeaweedFS,
+six services, their workers, two simulator processes and a small web page (port 8080).
+Everything below about production is a plan, with only the measured figures actually measured.
 
 **Before any public deployment** (the compose file is for local demonstration only):
 - Replace every `local-demo-only` secret. They are in a public repository, so anyone could forge a login.

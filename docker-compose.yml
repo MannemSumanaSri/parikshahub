@@ -180,3 +180,7 @@ services:
       RESULTS_URL: http://results:3004
       AUTH_SECRET: local-demo-only
     depends_on: [scoring, sheet-worker, results, results-worker]
+  web:
+    build: ./web
+    ports: ["8080:80"]
+    depends_on: [results, payment, allocation, admit, scoring, notify]
