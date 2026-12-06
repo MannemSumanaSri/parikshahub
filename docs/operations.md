@@ -33,7 +33,8 @@ Not measured: card downloads, sheet ingestion and scoring throughput, scaling wi
   9 lakh in 48 hours is about 5/s on average, with unknown peaks.
 - **Improvement:** signed object-store links or a CDN for downloads.
 - **If a worker dies:** the message returns to the queue and finished cards are skipped.
-- **Not built:** an urgent queue, so one reissued card would wait behind the bulk run.
+- **Built:** an urgent queue for reissued cards and photo changes. Urgent work is
+  selected before bulk work, but waits for the card currently being processed.
 
 ## Result day (20 lakh lookups in the first hour)
 - Average about 560/s. One instance handled about 3,000/s in a 60-candidate test, which is
