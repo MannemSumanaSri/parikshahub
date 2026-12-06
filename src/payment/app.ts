@@ -2,6 +2,7 @@ import express from 'express';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type pg from 'pg';
 import { tx } from '../shared/db.js';
+import { decide, fileObjection, listObjections, markObjectionPaid, summary } from './objections.js';
 
 export const sign = (body: string, secret: string) => createHmac('sha256', secret).update(body).digest('hex');
 export type Gateway = { charge(orderId: string, amountPaise: number): Promise<void> };
@@ -71,9 +72,35 @@ export function createApp(pool: pg.Pool, gateway: Gateway, secret: string) {
     const body = JSON.parse(raw) as { orderId: string; status: string };
     // A failure never overrides a success; reconciliation settles pending orders.
     if (body.status !== 'SUCCESS') return res.json({ ignored: true });
-    const status = await markPaid(pool, body.orderId, req.header('x-correlation-id') ?? randomUUID());
+    let status = await markPaid(pool, body.orderId, req.header('x-correlation-id') ?? randomUUID());
+    if (status === 'UNKNOWN') status = await markObjectionPaid(pool, body.orderId); // not a fee: an objection?
     res.status(status === 'UNKNOWN' ? 404 : 200).json({ status });
   });
+
+  // Objections to the answer key: 100 rupees per question, refunded once if upheld.
+  const json = (req: express.Request) => {
+    try { return JSON.parse((req.body as Buffer).toString()) as Record<string, unknown>; } catch { return null; }
+  };
+  app.post('/applicants/:id/objections', async (req, res) => {
+    const b = json(req);
+    const [shift, question] = [Number(b?.shift), Number(b?.question)];
+    if (![1, 2, 3].includes(shift) || !Number.isInteger(question) || question < 1 || question > 150)
+      return res.status(400).json({ error: 'shift 1-3 and question 1-150 are required' });
+    res.status(202).json(await fileObjection(pool, gateway, req.params.id, shift, question));
+  });
+  app.get('/applicants/:id/objections', async (req, res) =>
+    res.json({ objections: await listObjections(pool, req.params.id) }));
+  app.post('/objections/decisions', async (req, res) => {
+    const b = json(req);
+    const [shift, question] = [Number(b?.shift), Number(b?.question)];
+    if (![1, 2, 3].includes(shift) || !Number.isInteger(question) || question < 1 || question > 150
+      || !['UPHELD', 'REJECTED'].includes(String(b?.outcome)))
+      return res.status(400).json({ error: 'shift, question and outcome UPHELD or REJECTED are required' });
+    const r = await decide(pool, shift, question, b!.outcome as 'UPHELD' | 'REJECTED');
+    if (r === 'CONFLICT') return res.status(409).json({ error: 'this question was decided the other way' });
+    res.json(r);
+  });
+  app.get('/objections/summary', async (req, res) => res.json(await summary(pool, String(req.query.prefix ?? ''))));
 
   return app;
 }

@@ -17,6 +17,8 @@ root.use(guard(env('AUTH_SECRET'), [
   { method: 'POST', path: /^\/callbacks\/gateway$/, allow: 'public' }, // checked by signature
   { method: 'POST', path: /^\/applications\/([^/]+)\/pay$/, allow: ['candidate'], owner: (m) => m[1] },
   { method: 'GET', path: /^\/applications\/([^/]+)\/payments$/, allow: ['candidate'], owner: (m) => m[1] },
+  { method: 'POST', path: /^\/applicants\/([^/]+)\/objections$/, allow: ['candidate'], owner: (m) => m[1] },
+  { method: 'GET', path: /^\/applicants\/([^/]+)\/objections$/, allow: ['candidate'], owner: (m) => m[1] },
 ]));
 root.use(createApp(pool, {
   async charge(orderId, amountPaise) {

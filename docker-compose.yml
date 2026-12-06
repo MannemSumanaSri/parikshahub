@@ -36,6 +36,13 @@ services:
       DATABASE_URL: postgres://postgres:local@postgres/payment
       GATEWAY_URL: http://gateway:4000
     depends_on: *ready
+  refund:
+    <<: *app
+    command: npx tsx src/payment/refund-main.ts
+    environment:
+      DATABASE_URL: postgres://postgres:local@postgres/payment
+      GATEWAY_URL: http://gateway:4000
+    depends_on: *ready
   allocation:
     <<: *app
     command: npx tsx src/allocation/main.ts

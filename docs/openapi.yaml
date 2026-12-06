@@ -1469,3 +1469,416 @@ paths:
           description: Not logged in
         '403':
           description: Role not allowed, or not the owner
+  /applicants/{id}/objections:
+    post:
+      tags:
+      - Objections
+      summary: Object to one answer-key question (100 rupees, paid through the gateway). Asking again
+        for the same question returns the same objection
+      servers:
+      - url: http://localhost:3000
+      x-roles: staff, owning candidate
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                shift:
+                  type: integer
+                  enum:
+                  - 1
+                  - 2
+                  - 3
+                question:
+                  type: integer
+                  minimum: 1
+                  maximum: 150
+              required:
+              - shift
+              - question
+      responses:
+        '202':
+          description: Filed; payment is pending until the gateway confirms
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  objectionId:
+                    type: string
+                  status:
+                    type: string
+                    enum:
+                    - FILED
+                    - PAID
+                required:
+                - objectionId
+                - status
+        '400':
+          description: Bad shift or question
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+    get:
+      tags:
+      - Objections
+      summary: The candidate's objections, decisions and refunds
+      servers:
+      - url: http://localhost:3000
+      x-roles: staff, owning candidate
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: List
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  objections:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        objectionId:
+                          type: string
+                        shift:
+                          type: integer
+                        question:
+                          type: integer
+                        status:
+                          type: string
+                        decision:
+                          type:
+                          - string
+                          - 'null'
+                        refund:
+                          type:
+                          - string
+                          - 'null'
+                      required:
+                      - objectionId
+                      - shift
+                      - question
+                      - status
+                      - decision
+                      - refund
+                required:
+                - objections
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+  /objections/decisions:
+    post:
+      tags:
+      - Objections
+      summary: Experts decide one question. UPHELD queues one refund for every paid objection to it, including
+        payments that arrive later. Deciding again the same way changes nothing; the opposite way is refused
+      servers:
+      - url: http://localhost:3000
+      x-roles: staff
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                shift:
+                  type: integer
+                  enum:
+                  - 1
+                  - 2
+                  - 3
+                question:
+                  type: integer
+                  minimum: 1
+                  maximum: 150
+                outcome:
+                  type: string
+                  enum:
+                  - UPHELD
+                  - REJECTED
+              required:
+              - shift
+              - question
+              - outcome
+      responses:
+        '200':
+          description: Decision recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  outcome:
+                    type: string
+                  newRefunds:
+                    type: integer
+                required:
+                - outcome
+                - newRefunds
+        '400':
+          description: Missing or invalid fields
+        '409':
+          description: Already decided the other way
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+  /objections/summary:
+    get:
+      tags:
+      - Objections
+      summary: Counts of objections and refunds for applicant ids starting with a prefix. wrongRefunds
+        must always be 0
+      servers:
+      - url: http://localhost:3000
+      x-roles: staff
+      parameters:
+      - name: prefix
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Counts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                  paid:
+                    type: integer
+                  upheldPaid:
+                    type: integer
+                  rejected:
+                    type: integer
+                  refundsOwed:
+                    type: integer
+                  refunded:
+                    type: integer
+                  refundedPaise:
+                    type: integer
+                  wrongRefunds:
+                    type: integer
+                required:
+                - total
+                - paid
+                - upheldPaid
+                - rejected
+                - refundsOwed
+                - refunded
+                - refundedPaise
+                - wrongRefunds
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+  /demo/seed:
+    post:
+      tags:
+      - Demo
+      summary: 'Demo only: exists when DEMO_FAULTS=1. Replaces the allocation data with generated applicants
+        and centres (about one centre per 2,000 applicants, at least 30)'
+      servers:
+      - url: http://localhost:3001
+      x-roles: staff
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                applicants:
+                  type: integer
+                  minimum: 1
+                  maximum: 900000
+                seed:
+                  type: integer
+                  minimum: 0
+              required:
+              - applicants
+              - seed
+      responses:
+        '200':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  applicants:
+                    type: integer
+                  centres:
+                    type: integer
+                required:
+                - applicants
+                - centres
+        '400':
+          description: Bad numbers
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+  /demo/reset:
+    post:
+      tags:
+      - Demo
+      summary: 'Demo only: exists when DEMO_FAULTS=1. Empties the scoring data (sheets, keys, scores,
+        results)'
+      servers:
+      - url: http://localhost:3003
+      x-roles: staff
+      responses:
+        '204':
+          description: Emptied
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+  /demo/faults/crash-worker:
+    post:
+      tags:
+      - Demo
+      summary: 'Demo only: exists when DEMO_FAULTS=1. Arms a one-shot crash of a worker: on the scoring
+        service (port 3003, body afterRows) the sheet worker dies inside a scoring transaction after that
+        many rows; on the admit service (port 3002, body afterCards) a card worker dies after that many
+        cards'
+      servers:
+      - url: http://localhost:3003
+      - url: http://localhost:3002
+      x-roles: staff
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                afterRows:
+                  type: integer
+                afterCards:
+                  type: integer
+      responses:
+        '202':
+          description: Armed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  armed:
+                    type: boolean
+                required:
+                - armed
+        '400':
+          description: Bad number
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+  /demo/clock:
+    post:
+      tags:
+      - Demo
+      summary: 'Demo only: exists when DEMO_FAULTS=1. Moves the clock the results service uses, to test
+        publication times'
+      servers:
+      - url: http://localhost:3004
+      x-roles: staff
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                offsetMs:
+                  type: integer
+              required:
+              - offsetMs
+      responses:
+        '204':
+          description: Set
+        '503':
+          description: Redis is down
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+  /demo/notify:
+    post:
+      tags:
+      - Demo
+      summary: 'Demo only: exists when DEMO_FAULTS=1. Queues result notifications for generated candidates'
+      servers:
+      - url: http://localhost:3005
+      x-roles: staff
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                count:
+                  type: integer
+                  minimum: 1
+                  maximum: 50000
+                prefix:
+                  type: string
+              required:
+              - count
+              - prefix
+      responses:
+        '202':
+          description: Queued
+        '400':
+          description: Bad numbers
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed, or not the owner
+  /demo/faults:
+    get:
+      tags:
+      - Demo
+      summary: 'Demo only: shows whether a one-shot worker crash is still armed (an empty list means it
+        already happened). On the admit service (3002) and the scoring service (3003)'
+      servers:
+      - url: http://localhost:3003
+      - url: http://localhost:3002
+      x-roles: staff
+      responses:
+        '200':
+          description: Armed faults
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        '401':
+          description: Not logged in
+        '403':
+          description: Role not allowed

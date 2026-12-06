@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import { markPaid } from './app.js';
+import { markObjectionPaid } from './objections.js';
 
 export type Status = (orderId: string) => Promise<'SUCCESS' | 'UNKNOWN'>;
 
@@ -19,6 +20,19 @@ export async function reconcileOnce(pool: pg.Pool, status: Status, olderThanSeco
       settled++;
     } catch (e) {
       console.error(JSON.stringify({ orderId: id, error: String(e) })); // retried next round
+    }
+  }
+  // Objection payments are settled the same way.
+  const objections = await pool.query(
+    `SELECT id FROM objections WHERE status = 'FILED'
+     AND created_at <= now() - make_interval(secs => $1) ORDER BY random() LIMIT 100`, [olderThanSeconds]);
+  for (const { id } of objections.rows) {
+    try {
+      if ((await status(id)) !== 'SUCCESS') continue;
+      await markObjectionPaid(pool, id);
+      settled++;
+    } catch (e) {
+      console.error(JSON.stringify({ orderId: id, error: String(e) }));
     }
   }
   return settled;

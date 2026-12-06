@@ -77,7 +77,9 @@ export async function resolveReview(pool: pg.Pool, shift: number, rollNo: string
 }
 
 /** Scores every read sheet that lacks a score for this version. Resumes after a crash. */
-export async function scoreAll(pool: pg.Pool, shift: number, version: number, batch = 500) {
+export async function scoreAll(
+  pool: pg.Pool, shift: number, version: number, batch = 500, afterRow?: () => Promise<void>,
+) {
   const key = (await pool.query('SELECT items FROM answer_keys WHERE shift = $1 AND version = $2',
     [shift, version])).rows[0] as { items: KeyItem[] } | undefined;
   if (!key) throw new Error(`no key ${version} for shift ${shift}`);
@@ -89,7 +91,7 @@ export async function scoreAll(pool: pg.Pool, shift: number, version: number, ba
          WHERE s.shift = $1 AND s.status = 'READ' AND NOT EXISTS (SELECT 1 FROM scores x
            WHERE x.shift = s.shift AND x.roll_no = s.roll_no AND x.key_version = $2)
          ORDER BY s.roll_no LIMIT $3`, [shift, version, batch]);
-      for (const s of rows as Sheet[]) await insertScore(c, s, version, key.items);
+      for (const s of rows as Sheet[]) { await insertScore(c, s, version, key.items); await afterRow?.(); }
       return rows.length;
     });
     if (n === 0) return total;

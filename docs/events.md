@@ -25,7 +25,8 @@ All events are version 1. Consumers do not yet branch on the version (scenario 1
 | seats.moved | Allocation, with seats.reissued | `{releaseNo, total, moves:[{applicantId, fromCentreId, centreId, shift}]}`, up to 500 | notify.moves (notify-worker) |
 | card.regenerate | Admit, when a candidate changes their photo | `{releaseNo, applicantId, version}` | cards.urgent (card-worker) |
 | fee.paid | Payment | `{orderId, applicationId}` | none |
-| fee.duplicate | Payment | `{orderId, applicationId}` | none; a refund worker is not built |
+| fee.duplicate | Payment | `{orderId, applicationId}` | none; a duplicate exam fee is recorded but not refunded |
+| refund.issued | Payment refund worker | `{objectionId, amountPaise}` | none |
 | sheet.received | Scoring | `{shift, rollNo}` | sheets.read (sheet-worker, prefetch 10) |
 | sheet.flagged | Sheet worker | `{shift, rollNo, reason: "REVIEW" or "CORRUPT"}` | none; nobody is alerted |
 | key.published | Scoring | `{shift, version}` | keys.score (sheet-worker) |
@@ -57,6 +58,13 @@ that candidate stays unplaced and their old card is not withdrawn (a known gap).
 | normalise.run | Run row is locked; only REQUESTED runs execute |
 | results.apply | Unique entry per revision and candidate; visible only when all rows are in |
 | notify.results | Unique message per revision, candidate and channel |
+
+## Objections and refunds
+Not on the broker either. A paid objection to an upheld question gets a row in `refunds` in the same
+transaction as the decision (or the late payment), so the refund is never lost. The refund worker locks due rows
+(`FOR UPDATE SKIP LOCKED`) and asks the gateway to refund with the objection id as the refund id; the gateway
+refunds each id once, so asking again after a lost answer is safe. The row is marked REFUNDED, and `refund.issued`
+is written to the outbox, in one transaction.
 
 ## Not on the broker
 - The notification sender polls its own `messages` table, which is also its work queue.

@@ -1,4 +1,4 @@
-/** Runs a scenario against the running platform: scenario.ts <1|2|3|4|7|10|12|13> [--seed N] [--applicants N] */
+/** Runs a scenario against the running platform: scenario.ts <1|2|3|4|7|9|10|11|12|13> [--seed N] [--applicants N] */
 import assert from 'node:assert/strict';
 import { uploadSheet } from '../src/sim/hub.js';
 import { makeSheet } from '../src/scoring/sheet-format.js';
@@ -368,13 +368,151 @@ async function scenario3(seed: number, count: number) {
 }
 
 
+/** Runs `work` for every item, `width` at a time. */
+async function pool<T>(items: T[], width: number, work: (item: T) => Promise<unknown>) {
+  let next = 0;
+  await Promise.all(Array.from({ length: width }, async () => {
+    for (let i = next++; i < items.length; i = next++) await work(items[i]!);
+  }));
+}
+
+async function scenario9(count: number) {
+  const prefix = `s9-${Date.now() % 1_000_000}-`;
+  const people = Array.from({ length: count }, (_, i) => i);
+  const shiftOf = (i: number) => (i % 3) + 1;
+  const questionOf = (i: number) => (Math.floor(i / 3) % 150) + 1;
+  const upheld = (shift: number, question: number) => (shift + question) % 3 === 0;
+  const expectedRefunds = people.filter((i) => upheld(shiftOf(i), questionOf(i))).length;
+  type Summary = { total: number; paid: number; upheldPaid: number; rejected: number; refundsOwed: number;
+    refunded: number; refundedPaise: number; wrongRefunds: number };
+  const summary = () => call<Summary>(`${PAYMENT}/objections/summary?prefix=${prefix}`);
+  const file = (i: number) => call(`${PAYMENT}/applicants/${prefix}${i}/objections`, { shift: shiftOf(i), question: questionOf(i) });
+  const calm = { timeout: false, callbacks: 2, delayMs: 100, loseRefundEvery: 0 }; // every payment confirmed twice
+  const before = await call<{ distinct: number; calls: number; totalPaise: number }>(`${GATEWAY}/refunds`);
+
+  // 1. Most objections are filed and paid at once. Every payment confirmation arrives twice.
+  await call(`${GATEWAY}/faults`, calm);
+  const late = Math.min(1000, Math.floor(count / 10));
+  const early = people.slice(0, count - late), slow = people.slice(count - late);
+  await pool(early, 100, file);
+  await until('payments', async () => (await summary()).paid === early.length || false, 300);
+  console.log(`${early.length} objections filed and paid (each confirmed twice)`);
+
+  // 2. The gateway now loses every 5th refund answer after moving the money, and the last
+  //    objections are paid slowly: their questions are decided before their payments arrive.
+  await call(`${GATEWAY}/faults`, { ...calm, delayMs: 8000, loseRefundEvery: 5 });
+  await pool(slow, 100, file);
+  const questions = [1, 2, 3].flatMap((shift) => Array.from({ length: 150 }, (_, q) => ({ shift, question: q + 1 })));
+  await pool(questions, 20, async ({ shift, question }) => {
+    const outcome = upheld(shift, question) ? 'UPHELD' : 'REJECTED';
+    // Two experts submit the same decision at once; a third disagrees and is refused.
+    const same = await Promise.all([1, 2].map(() => fetch(`${PAYMENT}/objections/decisions`, { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ shift, question, outcome }) })));
+    assert.deepEqual(same.map((r) => r.status), [200, 200]);
+    if (question % 50 === 0) {
+      const other = await fetch(`${PAYMENT}/objections/decisions`, { method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ shift, question, outcome: outcome === 'UPHELD' ? 'REJECTED' : 'UPHELD' }) });
+      assert.equal(other.status, 409);
+    }
+  });
+  console.log(`${questions.length} questions decided, ${late} payments still on their way`);
+
+  // 3. Everything settles: all paid, every upheld one refunded, nothing else.
+  const end = await until('refunds', async () => {
+    const s = await summary();
+    return s.paid === count && s.refunded === expectedRefunds && s.refundsOwed === expectedRefunds ? s : false;
+  }, 600);
+  await call(`${GATEWAY}/faults`, { ...calm, delayMs: 100 });
+  const bank = await call<{ distinct: number; calls: number; totalPaise: number }>(`${GATEWAY}/refunds`);
+  const moved = { distinct: bank.distinct - before.distinct, calls: bank.calls - before.calls, totalPaise: bank.totalPaise - before.totalPaise };
+  console.log({ ...end, gateway: moved });
+  assert.equal(end.total, count);
+  assert.equal(end.upheldPaid, expectedRefunds);
+  assert.equal(end.wrongRefunds, 0);
+  assert.equal(moved.distinct, expectedRefunds);                    // each refunded exactly once at the gateway
+  assert.equal(moved.totalPaise, expectedRefunds * 10_000);         // and for exactly 100 rupees
+  assert.ok(moved.calls > moved.distinct, 'some answers were lost and the refund was asked for again');
+  assert.equal(end.refundedPaise, expectedRefunds * 10_000);
+  console.log(`PASS: ${count} objections paid once each; ${expectedRefunds} upheld ones refunded exactly once; rejected ones not refunded`);
+}
+
+async function scenario11(seed: number, count: number) {
+  let s = (seed % 2147483646) + 1;
+  const rnd = (n: number) => { s = (s * 48271) % 2147483647; return s % n; };
+  assert.equal((await fetch(`${SCORING}/demo/reset`, { method: 'POST' })).status, 204);
+  const provisional: KeyItem[] = Array.from({ length: 150 }, () => ({ kind: 'accept', options: ['ABCD'[rnd(4)] as Option] }));
+  // The revised key changes 3 answers and drops 1 question, in every shift.
+  const revised = provisional.map((k, i): KeyItem => {
+    if (i === 3) return { kind: 'drop' };
+    if (i > 2 || k.kind !== 'accept') return k;
+    return { kind: 'accept', options: [k.options[0] === 'A' ? 'B' : 'A'] };
+  });
+  for (const shift of [1, 2, 3]) await call(`${SCORING}/keys/${shift}`, { items: provisional });
+  const prefix = 's11-';
+  const people = Array.from({ length: count }, (_, i) => ({
+    shift: 1 + (i % 3), rollNo: `${prefix}${i}`, answers: Array.from({ length: 150 }, () => 'ABCD-'[rnd(5)]).join('') }));
+  await pool(people, 20, (p) => uploadSheet(SCORING, 'hub-1', { shift: p.shift, rollNo: p.rollNo, image: makeSheet(p.shift, p.rollNo, p.answers) }));
+  console.log(`${count} sheets uploaded`);
+
+  const normalise1 = async () => {
+    const version = await until('all sheets scored', async () => {
+      const r = await fetch(`${SCORING}/normalisations`, { method: 'POST' });
+      return r.status === 202 ? (await r.json() as { version: number }).version : false;
+    }, 300);
+    const done = await until('normalisation', async () => {
+      const n = await call<{ status: string; candidates: number }>(`${SCORING}/normalisations/${version}`);
+      assert.notEqual(n.status, 'BLOCKED');
+      return n.status === 'DONE' ? n : false;
+    }, 180);
+    assert.equal(done.candidates, count);
+    return version;
+  };
+  const before = await normalise1();
+
+  // Re-score everything, and kill the worker partway through, inside a scoring transaction.
+  const crashAfter = Math.floor(count / 3 * 0.7); // about 70% of the way through the first shift
+  await call(`${SCORING}/demo/faults/crash-worker`, { afterRows: crashAfter });
+  for (const shift of [1, 2, 3]) await call(`${SCORING}/keys/${shift}`, { items: revised });
+  const crashed = await until('the worker to crash', async () =>
+    (await call<unknown[]>(`${SCORING}/demo/faults`)).length === 0 || false, 120);
+  void crashed;
+  console.log(`the sheet worker crashed after ${crashAfter} sheets of the re-scoring; waiting for it to restart`);
+  const after = await normalise1();
+
+  // No gaps, no duplicates: exactly one score per sheet and key version, and every number correct.
+  const summary = await call<{ scores: number; sheets: { status: string; n: number }[] }>(`${SCORING}/summary?prefix=${prefix}`);
+  assert.equal(summary.scores, count); // scores under the newest key: one each
+  const expect = (items: KeyItem[]) => {
+    const rows = people.map((p) => ({ ...p, raw: score([...p.answers].map((c) => (c === '-' ? null : c as Option)), items).rawQuarters }));
+    const overall = stats(rows.map((r) => r.raw));
+    return new Map(rows.map((r) => {
+      const shift = stats(rows.filter((x) => x.shift === r.shift).map((x) => x.raw));
+      return [r.rollNo, { raw: r.raw / 4, normalised: normalise(r.raw, shift, overall) / 100 }];
+    }));
+  };
+  const [was, now] = [expect(provisional), expect(revised)];
+  type Side = { raw: number; normalised: number };
+  let changed = 0;
+  await pool(people, 20, async (p) => {
+    const e = await call<{ before: Side; after: Side; reasons: string[] }>(
+      `${SCORING}/candidates/${p.shift}/${p.rollNo}/explanation?from=${before}&to=${after}`);
+    assert.deepEqual({ raw: e.before.raw, normalised: e.before.normalised }, was.get(p.rollNo));
+    assert.deepEqual({ raw: e.after.raw, normalised: e.after.normalised }, now.get(p.rollNo));
+    if (e.before.normalised !== e.after.normalised) changed++;
+  });
+  console.log(`PASS: worker crashed mid re-scoring; all ${count} sheets re-scored once each, ${changed} marks changed, every number matches a fresh calculation`);
+}
+
 const seed = opt('seed', 42);
 if (which === '1') await scenario1(seed);
 else if (which === '2') await scenario2(seed, opt('applicants', 20_000));
 else if (which === '3') await scenario3(seed, opt('applicants', 27_000));
 else if (which === '4') await scenario4(seed, opt('applicants', 1_000));
 else if (which === '7') await scenario7(seed, opt('sheets', 30));
+else if (which === '9') await scenario9(opt('objections', 12_000));
 else if (which === '10') await scenario10(seed, opt('sheets', 60));
+else if (which === '11') await scenario11(seed, opt('sheets', 3_000));
 else if (which === '12') await scenario12(seed, opt('sheets', 60));
 else if (which === '13') await scenario13(seed, opt('candidates', 1_000));
-else throw new Error('usage: scenario.ts <1|2|3|4|7|10|12|13> [--seed N] [--applicants N] [--sheets N] [--candidates N]');
+else throw new Error('usage: scenario.ts <1|2|3|4|7|9|10|11|12|13> [--seed N] [--applicants N] [--sheets N] [--candidates N]');

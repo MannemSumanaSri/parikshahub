@@ -77,3 +77,9 @@ export const publications = pgTable('publications', {
   publishAt: timestamp('publish_at', { withTimezone: true }).notNull(),
   reason: text('reason').notNull(),
 });
+
+// A one-shot fault for scenario 11: the sheet worker crashes after this many scored rows.
+export const faults = pgTable('faults', {
+  name: text('name').primaryKey(),
+  afterRows: integer('after_rows').notNull(),
+});

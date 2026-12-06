@@ -79,6 +79,15 @@ export function createApp(pool: pg.Pool, storage: Storage) {
                         normalisation_runs, results, publications, outbox RESTART IDENTITY`);
       res.sendStatus(204);
     });
+    // Arms a one-shot crash of the sheet worker, partway through its next re-scoring.
+    app.post('/demo/faults/crash-worker', async (req, res) => {
+      const afterRows = Number(req.body?.afterRows);
+      if (!Number.isInteger(afterRows) || afterRows < 1) return res.status(400).json({ error: 'afterRows >= 1' });
+      await pool.query(`INSERT INTO faults VALUES ('crash', $1)
+                        ON CONFLICT (name) DO UPDATE SET after_rows = $1`, [afterRows]);
+      res.status(202).json({ armed: true });
+    });
+    app.get('/demo/faults', async (_req, res) => res.json((await pool.query('SELECT * FROM faults')).rows));
   }
 
   // Demo helper for the load test; staff only.

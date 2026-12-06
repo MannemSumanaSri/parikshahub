@@ -59,7 +59,8 @@ After fixing the cause, move them back by hand.
 
 ## How marks and money stay correct
 - Money: one pending and one paid order per application (database indexes); success is permanent;
-  reconciliation covers lost callbacks. A second capture is recorded as DUPLICATE but **not refunded**.
+  reconciliation covers lost callbacks. A second capture of an exam fee is recorded as DUPLICATE but **not refunded**.
+  Objection fees are refunded exactly once when upheld (scenario 9: 12,000 objections, 4,000 refunds, gateway answers lost on every 5th call).
 - Marks: immutable key versions, one score per sheet and version, normalisation all-or-nothing,
   publication refused if a newer key exists or a sheet is not covered.
 
