@@ -154,51 +154,222 @@ function Objection({ s }) {
   );
 }
 
+
 function Staff({ s }) {
-  const [out, setOut] = useState(null);
+  const [outputs, setOutputs] = useState({});
   const [runId, setRunId] = useState('');
   const [releaseNo, setReleaseNo] = useState('');
   const [applicants, setApplicants] = useState('1000');
   const [centre, setCentre] = useState('c000');
   const [prefix, setPrefix] = useState('');
-  const [dec, setDec] = useState({ shift: '1', question: '1', outcome: 'UPHELD' });
-  const go = async (service, path, opts) => { const r = await call(s.token, service, path, opts); setOut(r.ok ? r.data : `${explain(r)} ${r.data ? JSON.stringify(r.data) : ''}`); return r; };
-  const post = (service, path, body) => go(service, path, { method: 'POST', body: body && JSON.stringify(body) });
-  const watchRun = async (id) => { for (let i = 0; i < 60; i++) { const r = await go('allocation', `/runs/${id}`); if (r.data?.status === 'DONE') return; await sleep(1000); } };
+  const [dec, setDec] = useState({
+    shift: '1',
+    question: '1',
+    outcome: 'UPHELD'
+  });
+
+  const show = (key, value) => {
+    setOutputs((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const go = async (key, service, path, opts) => {
+    show(key, 'Processing...');
+    try {
+      const r = await call(s.token, service, path, opts);
+      const result = r.ok
+        ? r.data
+        : `${explain(r)} ${r.data ? JSON.stringify(r.data) : ''}`;
+
+      show(key, result);
+      return r;
+    } catch (err) {
+      show(key, `Request failed: ${err.message}`);
+      return { ok: false };
+    }
+  };
+
+  const post = (key, service, path, body) =>
+    go(key, service, path, {
+      method: 'POST',
+      body: body && JSON.stringify(body)
+    });
+
+  const watchRun = async (id) => {
+    show('allocation', 'Allocation is running...');
+
+    for (let i = 0; i < 60; i++) {
+      await sleep(1000);
+
+      const r = await call(s.token, 'allocation', `/runs/${id}`);
+
+      if (!r.ok) {
+        show('allocation', `Error: ${explain(r)}`);
+        return;
+      }
+
+      show('allocation', r.data);
+
+      if (r.data?.status === 'DONE') return;
+      if (r.data?.status === 'FAILED') return;
+    }
+
+    show('allocation', 'Allocation is still running. Check the run state again.');
+  };
+
   return (
     <>
-      <Panel title="1. Demo data" help="Creates fake applicants and exam centres to work with. This replaces any earlier demo data in the allocation service.">
-        <Field label="Number of applicants"><input value={applicants} onChange={(e) => setApplicants(e.target.value)} /></Field>
-        <button onClick={() => post('allocation', '/demo/seed', { applicants: Number(applicants), seed: 1 })}>Create demo applicants and centres</button>
+      <Panel title="1. Demo data"
+        help="Creates fake applicants and exam centres to work with. This replaces any earlier demo data in the allocation service.">
+
+        <Field label="Number of applicants">
+          <input value={applicants}
+            onChange={(e) => setApplicants(e.target.value)} />
+        </Field>
+
+        <button onClick={() =>
+          post('demo', 'allocation', '/demo/seed', {
+            applicants: Number(applicants),
+            seed: 1
+          })}>
+          Create demo applicants and centres
+        </button>
+
+        <Show value={outputs.demo} bad={typeof outputs.demo === 'string' && outputs.demo.startsWith('Error')} />
       </Panel>
-      <Panel title="2. Allocate seats and release admit cards" help="Start a run (it assigns each applicant a centre and shift), wait until it says DONE, then release: background workers then make the PDFs.">
-        <button onClick={async () => { const r = await post('allocation', '/runs'); if (r.ok) { setRunId(r.data.runId); watchRun(r.data.runId); } }}>Start allocation run</button>
-        <Field label="Run id"><input value={runId} onChange={(e) => setRunId(e.target.value)} /></Field>
-        <button onClick={() => go('allocation', `/runs/${runId}`)}>Show run state</button>
-        <button onClick={async () => { const r = await post('allocation', `/runs/${runId}/release`); if (r.ok) setReleaseNo(String(r.data.releaseNo)); }}>Release seats</button>
-        <Field label="Release number"><input value={releaseNo} onChange={(e) => setReleaseNo(e.target.value)} /></Field>
-        <button onClick={() => go('admit', `/releases/${releaseNo}/progress`)}>How many cards are ready?</button>
+
+      <Panel title="2. Allocate seats and release admit cards"
+        help="Start a run, wait until it says DONE, then release seats. Background workers generate the PDFs.">
+
+        <button onClick={async () => {
+          const r = await post('allocation', 'allocation', '/runs');
+          if (r.ok) {
+            setRunId(r.data.runId);
+            show('allocation', r.data);
+            watchRun(r.data.runId);
+          }
+        }}>
+          Start allocation run
+        </button>
+
+        <Field label="Run id">
+          <input value={runId} onChange={(e) => setRunId(e.target.value)} />
+        </Field>
+
+        <button onClick={() =>
+          go('allocation', 'allocation', `/runs/${runId}`)}>
+          Show run state
+        </button>
+
+        <button onClick={async () => {
+          const r = await post('release', 'allocation', `/runs/${runId}/release`);
+          if (r.ok) setReleaseNo(String(r.data.releaseNo));
+        }}>
+          Release seats
+        </button>
+
+        <Field label="Release number">
+          <input value={releaseNo}
+            onChange={(e) => setReleaseNo(e.target.value)} />
+        </Field>
+
+        <button onClick={() =>
+          go('progress', 'admit', `/releases/${releaseNo}/progress`)}>
+          How many cards are ready?
+        </button>
+
+        <Show value={outputs.allocation} />
+        <Show value={outputs.release} />
+        <Show value={outputs.progress} />
       </Panel>
-      <Panel title="3. Cancel an exam centre" help="Moves only the candidates of that centre to other centres and reissues their cards. Release the new run afterwards (its run id is shown), then check the card progress of the new release.">
-        <Field label="Centre id (for example c000)"><input value={centre} onChange={(e) => setCentre(e.target.value)} /></Field>
-        <button onClick={async () => { const r = await post('allocation', `/centres/${centre}/cancel`); if (r.ok && r.data?.runId) { setRunId(r.data.runId); watchRun(r.data.runId); } }}>Cancel centre</button>
+
+      <Panel title="3. Cancel an exam centre"
+        help="Moves only the candidates of that centre to other centres and reissues their cards.">
+
+        <Field label="Centre id (for example c000)">
+          <input value={centre} onChange={(e) => setCentre(e.target.value)} />
+        </Field>
+
+        <button onClick={async () => {
+          const r = await post('cancel', 'allocation', `/centres/${centre}/cancel`);
+          if (r.ok && r.data?.runId) {
+            setRunId(r.data.runId);
+            watchRun(r.data.runId);
+          }
+        }}>
+          Cancel centre
+        </button>
+
+        <Show value={outputs.cancel} />
       </Panel>
-      <Panel title="4. Objections" help="Experts decide each question once. Upheld: every paid objection to it is refunded exactly once.">
-        <Field label="Shift"><select value={dec.shift} onChange={(e) => setDec({ ...dec, shift: e.target.value })}><option>1</option><option>2</option><option>3</option></select></Field>
-        <Field label="Question"><input value={dec.question} onChange={(e) => setDec({ ...dec, question: e.target.value })} /></Field>
-        <Field label="Decision"><select value={dec.outcome} onChange={(e) => setDec({ ...dec, outcome: e.target.value })}><option>UPHELD</option><option>REJECTED</option></select></Field>
-        <button onClick={() => post('payment', '/objections/decisions', { shift: Number(dec.shift), question: Number(dec.question), outcome: dec.outcome })}>Record decision</button>
+
+      <Panel title="4. Objections"
+        help="Experts decide each question once. Upheld: every paid objection to it is refunded exactly once.">
+
+        <Field label="Shift">
+          <select value={dec.shift}
+            onChange={(e) => setDec({ ...dec, shift: e.target.value })}>
+            <option>1</option><option>2</option><option>3</option>
+          </select>
+        </Field>
+
+        <Field label="Question">
+          <input value={dec.question}
+            onChange={(e) => setDec({ ...dec, question: e.target.value })} />
+        </Field>
+
+        <Field label="Decision">
+          <select value={dec.outcome}
+            onChange={(e) => setDec({ ...dec, outcome: e.target.value })}>
+            <option>UPHELD</option>
+            <option>REJECTED</option>
+          </select>
+        </Field>
+
+        <button onClick={() =>
+          post('decision', 'payment', '/objections/decisions', {
+            shift: Number(dec.shift),
+            question: Number(dec.question),
+            outcome: dec.outcome
+          })}>
+          Record decision
+        </button>
+
+        <Show value={outputs.decision} />
       </Panel>
-      <Panel title="5. Reports" help="Counts for roll numbers or applicant ids that start with the text below (leave empty for all).">
-        <Field label="Starts with"><input value={prefix} onChange={(e) => setPrefix(e.target.value)} /></Field>
-        <button onClick={() => go('scoring', `/summary?prefix=${encodeURIComponent(prefix)}`)}>Answer sheets and scores</button>
-        <button onClick={() => go('notify', `/report?prefix=${encodeURIComponent(prefix)}`)}>SMS / WhatsApp delivery</button>
-        <button onClick={() => go('payment', `/objections/summary?prefix=${encodeURIComponent(prefix)}`)}>Objections and refunds</button>
+
+      <Panel title="5. Reports"
+        help="Counts for roll numbers or applicant ids that start with the text below (leave empty for all).">
+
+        <Field label="Starts with">
+          <input value={prefix}
+            onChange={(e) => setPrefix(e.target.value)} />
+        </Field>
+
+        <button onClick={() =>
+          go('scores', 'scoring', `/summary?prefix=${encodeURIComponent(prefix)}`)}>
+          Answer sheets and scores
+        </button>
+
+        <Show value={outputs.scores} />
+
+        <button onClick={() =>
+          go('notify', 'notify', `/report?prefix=${encodeURIComponent(prefix)}`)}>
+          SMS / WhatsApp delivery
+        </button>
+
+        <Show value={outputs.notify} />
+
+        <button onClick={() =>
+          go('refunds', 'payment', `/objections/summary?prefix=${encodeURIComponent(prefix)}`)}>
+          Objections and refunds
+        </button>
+
+        <Show value={outputs.refunds} />
       </Panel>
-      <Show value={out} bad={typeof out === 'string' && out.startsWith('Error')} />
     </>
   );
 }
+
 
 function Hub({ s }) {
   const [shift, setShift] = useState('1');
